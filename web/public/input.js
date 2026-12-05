@@ -23,6 +23,7 @@ let facing = 'user';
 let stream = null;
 let analyser = null;
 let level = 0;
+let audioCtx = null;
 
 async function start() {
   if (stream) stream.getTracks().forEach((t) => t.stop());
@@ -37,7 +38,8 @@ async function start() {
   }
   video.srcObject = stream;
   await video.play();
-  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  audioCtx?.close();
+  const ctx = (audioCtx = new (window.AudioContext || window.webkitAudioContext)());
   await ctx.resume();
   analyser = ctx.createAnalyser();
   analyser.fftSize = 1024;
