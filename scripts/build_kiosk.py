@@ -74,22 +74,22 @@ h1 small{display:block;font-size:12px;color:#7d8799;font-weight:400;letter-spaci
 .models button,.btn{flex:1;padding:16px 8px;border-radius:14px;border:1px solid #2a3140;background:#151a23;color:#cdd5e2;font-size:16px;font-weight:600}
 .models button.on{background:linear-gradient(135deg,#3be0c0,#4b7bff);color:#05070b;border-color:transparent}
 .main{flex:1;display:flex;gap:14px;min-height:0}
-.fader{flex:1;display:flex;flex-direction:column;align-items:center;gap:10px;background:#11151d;border:1px solid #1f2532;border-radius:18px;padding:14px 6px}
+.fader{flex:1;min-width:0;overflow:hidden;display:flex;flex-direction:column;align-items:center;gap:10px;background:#11151d;border:1px solid #1f2532;border-radius:18px;padding:14px 6px}
 .fader .val{font-size:13px;color:#9fb0c8;font-variant-numeric:tabular-nums}
 .fader .lab{font-size:12px;text-align:center;color:#cdd5e2;text-transform:uppercase;letter-spacing:.08em;min-height:30px}
-.track{position:relative;flex:1;width:56px;border-radius:28px;background:#1b212c;overflow:hidden}
+.track{position:relative;flex:1;width:min(56px,80%);border-radius:28px;background:#1b212c;overflow:hidden}
 .fill{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(0deg,#4b7bff,#3be0c0);border-radius:28px}
 .knob{position:absolute;left:4px;right:4px;height:10px;border-radius:5px;background:#fff;box-shadow:0 0 12px #3be0c0}
 .side{width:200px;display:flex;flex-direction:column;gap:12px}
 .btn.on{background:#3be0c0;color:#05070b;border-color:transparent}
 .btn.reset{background:#2a1418;border-color:#5a2730;color:#ff8f8f}
-@media (max-width:900px){.wrap{padding:16px;gap:12px}#faders{gap:8px!important}.side{width:120px}.fader{padding:10px 2px}.track{width:38px}.models{gap:6px}.models button{font-size:13px;padding:12px 2px}}
+@media (max-width:900px){.wrap{padding:16px;gap:12px}#faders{gap:8px!important}.side{width:120px}.fader{padding:10px 2px}.track{width:min(38px,80%)}.models{gap:6px}.models button{font-size:13px;padding:12px 2px}}
 @media (orientation:portrait){.main{flex-direction:column}.side{width:auto;flex-direction:row;height:84px}}
 </style></head><body>
 <div class="wrap">
  <header><h1>God mode<small>Bio game of NODE</small></h1><div id="st" class="status">link <b>&#9679;</b></div></header>
  <div class="models" id="models"></div>
- <div class="main"><div style="flex:1;display:flex;gap:14px" id="faders"></div>
+ <div class="main"><div style="flex:1;min-width:0;display:flex;gap:14px" id="faders"></div>
   <div class="side">
    <button class="btn" data-tog="Pause">Pause</button>
    <button class="btn" data-tog="Showinputs">Show camera</button>
