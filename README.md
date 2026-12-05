@@ -96,6 +96,27 @@ The scripts were written against TouchDesigner 2025.32460 (macOS, Non-Commercial
 
 The laptop rig also listens on port 7000 for TouchOSC. Values there are 0–1 and get mapped to each parameter's range.
 
+## Live web version (`web/`)
+
+A WebGL2 port of the same world for the upload form's live-URL option. One Node server keeps shared settings and relays inputs over a WebSocket; every page runs its own copy of the sim.
+
+```
+cd web && npm install && npm start      # http://localhost:8080
+```
+
+| URL | Use |
+|---|---|
+| `/?surface=wall` | Projector wall (8640×2160) |
+| `/?surface=pool1`, `/?surface=pool2` | LED pools (1600×1600) |
+| `/?surface=auto` | Wide screens become the wall; square screens become pool 1, then pool 2 |
+| `/?surface=atlas` | Whole world on one screen |
+| `/?surface=control` | God mode for the kiosk: sliders, reset, drag to seed life |
+| `/?surface=input&pool=1` (or `2`) | iPad camera + mic station for a pool |
+
+Set `NODE_KEY=<secret> npm start` when the server is public. The control and iPad pages then need `&key=<secret>`; without it they can't change the world or send input. Wall and pool pages only watch, so they don't need the key.
+
+Add `&debug=1` (or press `d`) for fps, connection and density. Double-click a surface for fullscreen. Camera and mic need HTTPS (or localhost). Audio starts after the first click or tap. With no input for 8 s, *Autofeed* adds fake audio bursts so the world keeps growing.
+
 ## Known gaps / next steps
 
 - **How NODE loads the .tox.** If it's loaded once per surface, each instance runs its own world, and `auto` can't tell pool 1 from pool 2. Options: upload one .tox per surface with *Surface* set, or ask NODE to accept a single `atlas` output.
