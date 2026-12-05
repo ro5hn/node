@@ -1,7 +1,7 @@
 // WebSocket link to server.js. Reconnects forever; pages keep working (standalone) while offline.
-export function connect(hello, onMessage) {
+export function connect(hello, onMessage, wsPath = '/ws') {
   const key = new URLSearchParams(location.search).get('key') || undefined;
-  const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+  const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${wsPath}`;
   let ws = null;
   let delay = 1000;
   const link = { online: false, denied: false, send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); } };

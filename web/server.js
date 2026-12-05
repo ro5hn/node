@@ -9,11 +9,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { defaults, clampParam } from './public/params.js';
+import { createDanceHub } from './dance/hub.js';
 
 const PORT = Number(process.env.PORT) || 8080;
 const KEY = process.env.NODE_KEY || '';   // if set, only pages opened with ?key=<KEY> can change the world
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const TYPES = {
+  '.svg': 'image/svg+xml',
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -26,6 +28,10 @@ const server = http.createServer((req, res) => {
     p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   } catch {
     res.writeHead(400).end('bad request');
+    return;
+  }
+  if (p === '/qr.svg') {
+    dance.qr(req, res).catch(() => res.writeHead(500).end());
     return;
   }
   if (p === '/' || !path.extname(p)) p = '/index.html';
@@ -50,7 +56,17 @@ const server = http.createServer((req, res) => {
 const params = defaults();
 const lastInput = { 1: 0, 2: 0 };
 const MAX_BUFFERED = 1 << 20;   // skip camera frames for clients that stop reading
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 256 * 1024 });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
+const danceWss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
+server.on('upgrade', (req, socket, head) => {
+  let p = '';
+  try {
+    p = new URL(req.url, 'http://x').pathname;
+  } catch {}
+  const target = p === '/ws' ? wss : p === '/dance' ? danceWss : null;
+  if (!target) return socket.destroy();
+  target.handleUpgrade(req, socket, head, (ws) => target.emit('connection', ws, req));
+});
 
 function send(ws, msg) {
   if (ws.readyState === 1) ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
@@ -138,8 +154,11 @@ wss.on('connection', (ws) => {
 
 setInterval(() => broadcast(status(), (c) => c.role === 'control' && c.authed), 2000);
 
+const dance = createDanceHub({ wss: danceWss, keyOk });
+
 server.listen(PORT, () => {
   console.log(`Bio game of NODE on http://localhost:${PORT}`);
   if (!KEY) console.log('  NODE_KEY not set: anyone who can open the pages can change the world');
-  console.log('  /?surface=wall | pool1 | pool2 | auto | atlas   /?surface=control   /?surface=input&pool=1|2');
+  console.log('  Idea 1 (Bio):    /?surface=wall | pool1 | pool2 | auto | atlas   /?surface=control   /?surface=input&pool=1|2');
+  console.log('  Idea 2 (Dance):  /dance?view=wall | pool1 | pool2 | auto | atlas   /dance?view=control   /join (phones)');
 });
