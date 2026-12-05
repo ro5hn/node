@@ -105,12 +105,23 @@ The laptop rig also listens on port 7000 for TouchOSC. Values there are 0–1 an
    Talk into the phone for ~6 s. It prints PASS/FAIL per link and saves `cam1/2.png`, `out_pool1/pool2/wall/atlas.png` and `smoke_report.txt` to `~/node_smoke`.
    Note: `source` overwrites *Ndisource1/2* on `ca` (one phone feeds both pools).
 
-## Pool .tox export (1600×1600, one per pool)
+## v5: one .tox per surface (pools + wall)
 
-NODE loads three .tox files: one per pool (1600×1600) and one for the wall (8640×2160, not done yet).
-With `node_mvp.toe` open, run in the TD Textport:
-`exec(open('<abs path>/scripts/export_pools.py').read())`
-It writes `node_bio_pool1.tox` (Surface `pool1`, OSC 7001) and `node_bio_pool2.tox` (Surface `pool2`, OSC 7002) to `~/Downloads`, with `default_resolution` 1600×1600, then restores the live project. Each pool listens on its own OSC port so both can run on one machine; the laptop rig sends every control to *Enginehost*:*Engineport* (7001, pool 1) and *Engineport2* (7002, pool 2) via `osc_out` / `osc_out2`. Current exports are in `tox/`.
+`scripts/build_v5.py` builds `/template/custom_content/ca` with a *Role* menu (`pool1` / `pool2` / `wall`). `scripts/export_tox.py` saves all three files to `~/Downloads` (current exports are in `tox/`):
+
+| File | Size | NDI in | NDI out | OSC |
+|---|---|---|---|---|
+| `node_bio_pool1.tox` | 1600×1600 | iPhone (video + audio) | `NODE_POOL1` (800×800) | 7001 |
+| `node_bio_pool2.tox` | 1600×1600 | iPhone (video + audio) | `NODE_POOL2` (800×800) | 7002 |
+| `node_bio_wall.tox` | 8640×2160 | `NODE_POOL1`, `NODE_POOL2` | – | 7003 |
+
+Transformation engine:
+- **Colours:** the camera is shrunk to 64×36 and a GLSL pass builds a 36-bin hue histogram, each pixel weighted by saturation × value. `palette_exec` smooths it, picks the 3 strongest peaks at least 40° apart and eases the `palette` CHOP towards them. Each colony carries a palette position (B channel); bright camera pixels seed colonies in the nearest palette colour.
+- **Volume:** the NDI audio level sets how often colonies are seeded and their radius.
+- **Look:** Gray-Scott field (maze regime) rendered as bump-lit tubes (normal from the V gradient, diffuse + specular), rim light at the membrane edge, a dark tinted background, an energy glow, then a 1/6-res blur added back as bloom (*Glow*).
+- **Wall:** each pool's stream enters along its half of the bottom edge, rises with *Gravity* and swirls with large curl-noise vortices. Its palette is pool 1's top hue, pool 2's top hue (forced complementary if they match) and their mix.
+
+Rebuild + export: `exec(open('<abs path>/scripts/build_v5.py').read())`, then `exec(open('<abs path>/scripts/export_tox.py').read())`. The laptop rig sends controls to 7001 and 7002 (`osc_out` / `osc_out2`); the wall has no live control yet.
 
 ## Known gaps / next steps
 
