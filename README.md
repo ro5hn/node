@@ -117,6 +117,18 @@ Set `NODE_KEY=<secret> npm start` when the server is public. The control and iPa
 
 Add `&debug=1` (or press `d`) for fps, connection and density. Double-click a surface for fullscreen. Camera and mic need HTTPS (or localhost). Audio starts after the first click or tap. With no input for 8 s, *Autofeed* adds fake audio bursts so the world keeps growing.
 
+### Idea 2: Human beings (`/dance`, `/join`)
+
+Same server, different URLs, so switching between ideas is just opening the other links. Visitors scan a QR code, build an avatar on their phone and drop it in. Avatars dance in circles in the pools, get restless, drift across the wall, meet others and form new circles. Every meeting leaves a thread on the wall. Ghost dancers keep it alive when the room is empty. The server runs one shared world, so every screen shows the same people.
+
+| URL | Use |
+|---|---|
+| `/dance?view=wall`, `pool1`, `pool2`, `auto`, `atlas` | Screens (same layout as idea 1) |
+| `/dance?view=control&key=<secret>` | Kiosk console: tempo, stickiness, max circle size, ghosts, Spotlight / Gather / Scatter / Clear threads, night, names, QR, tap an avatar to hide its name or remove it |
+| `/join` | Phone page (the wall's QR code points here) |
+
+Spotlight pulls two strangers together; if both are visitors, each phone shows the other's avatar so they can find each other in the room. Set `PUBLIC_URL=https://your.host` so the QR code points to the public address (otherwise it uses the request's host).
+
 ## Known gaps / next steps
 
 - **How NODE loads the .tox.** If it's loaded once per surface, each instance runs its own world, and `auto` can't tell pool 1 from pool 2. Options: upload one .tox per surface with *Surface* set, or ask NODE to accept a single `atlas` output.
