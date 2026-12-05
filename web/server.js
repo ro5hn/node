@@ -70,7 +70,7 @@ function assignPool(ws) {
 
 function keyOk(k) {
   if (!KEY) return true;
-  const a = Buffer.from(String(k ?? ''));
+  const a = Buffer.from(typeof k === 'string' ? k : '');
   const b = Buffer.from(KEY);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
@@ -99,8 +99,8 @@ wss.on('connection', (ws) => {
     if (m.type !== 'hello' && !ws.authed) return;
     switch (m.type) {
       case 'hello':
-        ws.role = String(m.role || 'surface');
-        ws.surface = m.surface ? String(m.surface) : undefined;
+        ws.role = typeof m.role === 'string' ? m.role : 'surface';
+        ws.surface = typeof m.surface === 'string' ? m.surface : undefined;
         ws.pool = m.pool === 2 ? 2 : 1;
         ws.authed = keyOk(m.key);
         if (ws.surface === 'auto-square') assignPool(ws);
