@@ -72,7 +72,6 @@ export function createDanceHub({ wss, keyOk }) {
   wss.on('connection', (ws) => {
     ws.role = 'unknown';
     ws.lastAct = 0;
-    send(ws, init());
     ws.on('message', (raw) => {
       try {
         handle(ws, JSON.parse(raw));
@@ -93,6 +92,7 @@ export function createDanceHub({ wss, keyOk }) {
         ws.surface = typeof m.surface === 'string' ? m.surface : undefined;
         ws.authed = keyOk(m.key);
         if (ws.surface === 'auto-square') assignPool(ws);
+        send(ws, init());
         if (ws.role === 'control') send(ws, ws.authed ? status() : { type: 'denied' });
         return;
       }
