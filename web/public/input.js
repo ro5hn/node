@@ -69,7 +69,7 @@ function loop(now) {
     level = rms > level ? rms : level * Math.exp(-dt / 0.25);   // instant attack, 0.25 s release
   }
   meter.style.width = `${Math.min(100, level * 800)}%`;
-  if (stream && video.videoWidth && now - lastSend > 100) {
+  if (!link.denied && stream && video.videoWidth && now - lastSend > 100) {
     lastSend = now;
     const w = THUMB_W;
     const h = Math.max(1, Math.round((THUMB_W * video.videoHeight) / video.videoWidth));
