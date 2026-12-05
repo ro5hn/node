@@ -83,7 +83,8 @@ h1 small{display:block;font-size:12px;color:#7d8799;font-weight:400;letter-spaci
 .side{width:200px;display:flex;flex-direction:column;gap:12px}
 .btn.on{background:#3be0c0;color:#05070b;border-color:transparent}
 .btn.reset{background:#2a1418;border-color:#5a2730;color:#ff8f8f}
-@media (max-width:900px){.wrap{padding:16px}.main{flex-direction:column}#faders{gap:8px!important}.side{width:auto;flex-direction:row;height:84px}.fader{padding:10px 2px}.track{width:38px}.models{gap:6px}.models button{font-size:13px;padding:12px 2px}}
+@media (max-width:900px){.wrap{padding:16px;gap:12px}#faders{gap:8px!important}.side{width:120px}.fader{padding:10px 2px}.track{width:38px}.models{gap:6px}.models button{font-size:13px;padding:12px 2px}}
+@media (orientation:portrait){.main{flex-direction:column}.side{width:auto;flex-direction:row;height:84px}}
 </style></head><body>
 <div class="wrap">
  <header><h1>God mode<small>Bio game of NODE</small></h1><div id="st" class="status">link <b>&#9679;</b></div></header>
