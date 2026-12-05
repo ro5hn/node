@@ -478,13 +478,13 @@ def onFrameStart(frame):
                 _spawn(True, asp, side, pal, 0.3)
                 n += 1
     else:
+        live = np.where(alive & ~dying)[0]
         rate = _p('Audioseed') * (0.008 + 0.35 * level) if n >= 6 else 0.2
         if rng.random() < rate * speed:
-            if n >= maxn:
-                live = np.where(alive & ~dying)[0]
+            if len(live) >= maxn:
                 if len(live):
                     dying[live[np.argmax(age[live])]] = True
-            if n < maxn:
+            else:
                 _spawn(False, asp, 0, pal, level)
     live = np.where(alive & ~dying)[0]
     if len(live) > maxn:
