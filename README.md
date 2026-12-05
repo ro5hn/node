@@ -63,6 +63,11 @@ Build scripts. Run them inside TouchDesigner in this order, with `exec(open('<pa
 4. `build_tox_v2.py`: makes the video contain-fit, adds the fill graphic, the logging and a unique NDI name.
 5. `build_bio.py`: **v3**. Replaces the automaton with the Bio game world and the stereo drone, and swaps in the god-mode controls.
 
+Renders for the upload form (one MP4 per surface; the .tox is optional and judges see the renders first):
+
+6. `build_render.py`: builds `/render` (outside `/template`, so it isn't exported). Press **Start render** on its Render page. TD switches to non-realtime, warms the world up, saves JPEG frames of the wall, pool 1 and pool 2 from the same world to `~/Downloads/node_renders`, then restores realtime. *Fake audio bursts* keeps the pools fed without iPads.
+7. `bash scripts/encode_renders.sh` (needs `brew install ffmpeg`): encodes `wall.mp4` (8640×2160), `pool1.mp4` and `pool2.mp4` (1600×1600) and warns if one is over the 500 MB limit.
+
 The scripts were written against TouchDesigner 2025.32460 (macOS, Non-Commercial). A few parameters were also tweaked live in TD after a script ran. In each case the script was patched afterwards to match, so re-running the scripts should reproduce the saved `.toe`.
 
 ## Running it
