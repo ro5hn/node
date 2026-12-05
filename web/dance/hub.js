@@ -74,12 +74,19 @@ export function createDanceHub({ wss, keyOk }) {
     ws.lastAct = 0;
     send(ws, init());
     ws.on('message', (raw) => {
-      let m;
       try {
-        m = JSON.parse(raw);
-      } catch {
-        return;
+        handle(ws, JSON.parse(raw));
+      } catch (e) {
+        console.warn('dance: bad message', e.message);
       }
+    });
+    ws.on('error', () => ws.terminate());
+    ws.on('close', () => {
+      if (ws.token && tokens.get(ws.token)?.ws === ws) tokens.get(ws.token).goneAt = Date.now();
+    });
+  });
+
+  function handle(ws, m) {
       if (!m || typeof m !== 'object') return;
       if (m.type === 'hello') {
         ws.role = ['surface', 'control', 'phone'].includes(m.role) ? m.role : 'surface';
@@ -105,11 +112,7 @@ export function createDanceHub({ wss, keyOk }) {
         world.moderate(m.id, m.action);
         if (m.action === 'hideName') broadcast({ type: 'hideName', id: m.id }, isScreen);
       }
-    });
-    ws.on('close', () => {
-      if (ws.token && tokens.get(ws.token)?.ws === ws) tokens.get(ws.token).goneAt = Date.now();
-    });
-  });
+  }
 
   function phone(ws, m) {
     const now = Date.now();

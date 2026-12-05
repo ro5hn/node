@@ -15,7 +15,7 @@ export function cleanAvatar(a) {
   a = a && typeof a === 'object' ? a : {};
   const pick = (list, v) => (list.includes(v) ? v : list[0]);
   const ci = Number.isInteger(a.color) && a.color >= 0 && a.color < COLORS.length ? a.color : 0;
-  const pers = Number(a.personality);
+  const pers = typeof a.personality === 'number' ? a.personality : NaN;
   return {
     shape: pick(SHAPES, a.shape),
     color: ci,

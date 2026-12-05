@@ -20,7 +20,7 @@ export function defaults() {
 
 export function clampParam(key, value) {
   const p = BY_KEY[key];
-  const v = Number(value);
+  const v = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
   if (!p || !Number.isFinite(v)) return undefined;
   if (p.toggle) return v > 0.5 ? 1 : 0;
   const c = Math.min(p.max, Math.max(p.min, v));
