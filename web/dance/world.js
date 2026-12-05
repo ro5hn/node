@@ -151,7 +151,7 @@ export class World {
   }
 
   isOpen(c) {
-    return !c.big && c.members.length < this.P.Minloop;
+    return !c.big && c.members.length < Math.min(this.P.Minloop, this.P.Maxcircle);
   }
 
   radius(c) {
@@ -168,7 +168,7 @@ export class World {
       at = Math.ceil(slot) % (n + 1);
     }
     c.members.splice(at, 0, a.id);
-    if (connect && c.members.length === this.P.Minloop && !c.big) this.events.push({ type: 'loop', x: c.x, y: c.y, n: c.members.length });
+    if (connect && c.members.length === Math.min(this.P.Minloop, this.P.Maxcircle) && !c.big) this.events.push({ type: 'loop', x: c.x, y: c.y, n: c.members.length });
     a.circle = c.id;
     a.restless = 0;
     a.partner = null;
