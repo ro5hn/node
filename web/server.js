@@ -102,6 +102,7 @@ function status() {
 }
 
 wss.on('connection', (ws) => {
+  ws.on('error', () => ws.terminate());
   ws.role = 'unknown';
   send(ws, { type: 'params', params });
   ws.on('message', (raw) => {
