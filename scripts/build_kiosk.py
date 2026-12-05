@@ -39,7 +39,7 @@ mp = lk.appendMenu('Model', label='Model')[0]
 mp.menuNames = MODELS
 mp.menuLabels = ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor']
 mp.default = mp.val = 'ink'
-addnum(lk, 'float', 'Glass', 'Frosted glass', 0.6, 0, 1)
+addnum(lk, 'float', 'Glass', 'Frosted glass', 0.8, 0, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)

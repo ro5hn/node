@@ -330,7 +330,9 @@ void main(){
 }
 '''
 
-GLASS = r'''// Frosted glass: in0 = cells, in1 = blurred cells, in2 = input 1 (proof thumbnail)
+GLASS = r'''// Frosted glass in front of the cells: in0 = cells, in1 = soft blur, in2 = wide blur (1/8 res)
+// Rough glass scatters each ray in a random direction: wide Gaussian diffusion, a per-pixel jittered
+// golden-angle tap pattern (etched grain), slight RGB dispersion, a milky veil and fine film grain.
 uniform vec4 uG;   // glass, grain, time, model
 uniform vec4 uS;   // aspect, show inputs, mirror
 out vec4 fragColor;
@@ -340,24 +342,53 @@ void main(){
     float asp = uS.x;
     vec2 q = vec2(uv.x * asp, uv.y);
     float g = uG.x;
-    vec2 n = vec2(vnoise(q * 9.0 + 3.1), vnoise(q * 9.0 + 7.7)) - 0.5;
-    n += 0.5 * (vec2(vnoise(q * 40.0), vnoise(q * 40.0 + 5.0)) - 0.5);
-    vec2 off = n * 0.025 * g * vec2(1.0 / asp, 1.0);
-    vec3 sharp = texture(sTD2DInputs[0], uv + off * 0.4).rgb;
-    vec3 soft = texture(sTD2DInputs[1], uv + off).rgb;
-    vec3 c = mix(sharp, soft, clamp(g * 1.1, 0.0, 1.0));
+    bool dark = uG.w > 1.5 && uG.w < 2.5;
+    vec2 px = 1.0 / uTD2DInfos[1].res.zw;
+    vec2 n = vec2(vnoise(q * 2.5 + 3.1), vnoise(q * 2.5 + 7.7)) - 0.5;
+    n += 0.35 * (vec2(vnoise(q * 11.0), vnoise(q * 11.0 + 5.0)) - 0.5);
+    vec2 off = n * 0.035 * g * vec2(1.0 / asp, 1.0);
+    float rot = hash12(gl_FragCoord.xy) * 6.2832;
+    float rp = 1.5 + 18.0 * g;
+    vec3 soft = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+        float a = float(i) * 2.39996 + rot;
+        vec2 o = vec2(cos(a), sin(a)) * sqrt((float(i) + 0.5) / 8.0) * rp * px;
+        soft.r += texture(sTD2DInputs[1], uv + off * 1.04 + o).r;
+        soft.g += texture(sTD2DInputs[1], uv + off + o).g;
+        soft.b += texture(sTD2DInputs[1], uv + off * 0.96 + o).b;
+    }
+    soft /= 8.0;
+    vec3 wide = texture(sTD2DInputs[2], uv + off * 1.6).rgb;
+    vec3 sharp = texture(sTD2DInputs[0], uv + off * 0.3).rgb;
+    vec3 c = mix(sharp, soft, smoothstep(0.0, 0.45, g));
+    c = mix(c, wide, 0.85 * smoothstep(0.15, 0.9, g));
     float lum = dot(c, vec3(0.299, 0.587, 0.114));
-    vec3 haze = vec3(mix(0.55, 0.92, uv.y)) * (uG.w > 1.5 && uG.w < 2.5 ? 0.22 : 1.0);
-    c = mix(c, mix(vec3(lum), c, 0.75), 0.4 * g);
-    c = mix(c, haze, 0.22 * g);
-    c += (hash12(gl_FragCoord.xy + fract(uG.z * 7.0) * 1000.0) - 0.5) * uG.y * 0.14;
+    c = max(mix(vec3(lum), c, 1.0 + 0.55 * g), 0.0);
+    vec2 e = (uv - 0.5) * vec2(1.0, 1.0);
+    float edge = smoothstep(0.3, 0.75, length(e));
+    vec3 milk = dark ? vec3(0.06, 0.07, 0.10) : vec3(0.96, 0.97, 1.0);
+    c = mix(c, milk, g * (0.10 + 0.35 * edge));
+    c += (dark ? 0.03 : 0.025) * g * smoothstep(0.2, 1.0, 1.0 - uv.y + 0.3 * uv.x);
+    float film = hash12(gl_FragCoord.xy + fract(uG.z * 7.0) * 1000.0) + hash12(gl_FragCoord.xy * 1.37 + fract(uG.z * 3.0) * 500.0) - 1.0;
+    float etch = hash12(floor(gl_FragCoord.xy * 0.75)) - 0.5;
+    c += (0.65 * film + 0.35 * etch) * uG.y * 0.14 * mix(0.6, 1.0, lum);
+    fragColor = TDOutputSwizzle(vec4(clamp(c, 0.0, 1.0), 1.0));
+}
+'''
+
+PROOF = r'''// Camera proof thumbnail over the glass (Show inputs): in0 = glass, in1 = input 1
+uniform vec4 uS;   // aspect, show inputs, mirror
+out vec4 fragColor;
+''' + HELPERS + r'''
+void main(){
+    vec3 c = texture(sTD2DInputs[0], vUV.st).rgb;
     if (uS.y > 0.5) {
         vec2 res = uTDOutputInfo.res.zw;
         float Q = res.y * 0.18;
         vec2 t = (gl_FragCoord.xy - vec2(20.0, res.y - Q - 20.0)) / vec2(Q * 1.8, Q);
         if (t.x >= 0.0 && t.y >= 0.0 && t.x <= 1.0 && t.y <= 1.0) {
-            vec3 cm = fitCam(t, vec2(Q * 1.8, Q), uTD2DInfos[2].res.zw, uS.z);
-            c = cm.z > 0.5 ? texture(sTD2DInputs[2], cm.xy).rgb : vec3(0.05);
+            vec3 cm = fitCam(t, vec2(Q * 1.8, Q), uTD2DInfos[1].res.zw, uS.z);
+            c = cm.z > 0.5 ? texture(sTD2DInputs[1], cm.xy).rgb : vec3(0.05);
         }
     }
     fragColor = TDOutputSwizzle(vec4(c, 1.0));
@@ -636,7 +667,7 @@ addtog(ip, 'Mirror', 'Mirror camera', True)
 lk = ca.appendCustomPage('Look')
 addmenu(lk, 'Model', 'Model', MODELS, ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor'],
         keep.get('Model') if keep.get('Model') in MODELS else 'ink')
-addnum(lk, 'float', 'Glass', 'Frosted glass', 0.6, 0, 1)
+addnum(lk, 'float', 'Glass', 'Frosted glass', 0.8, 0, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
@@ -655,6 +686,7 @@ def cdat(name, text, x, y, optype=td.textDAT):
 hist_frag = cdat('hist_frag', HIST, 0, -1)
 cells_frag = cdat('cells_frag', CELLS_GLSL, 1, -1)
 glass_frag = cdat('glass_frag', GLASS, 2, -1)
+proof_frag = cdat('proof_frag', PROOF, 3, -1)
 cells_cb = cdat('cells_script', CELLS_TOP, 3, -1)
 pick = cdat('ndi_pick', NDI_PICK, 0, -2, td.executeDAT); P(pick, 'framestart', True)
 palx = cdat('palette_exec', PALETTE, 1, -2, td.executeDAT); P(palx, 'framestart', True)
@@ -700,15 +732,24 @@ cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, data)
 P(cg, 'pixeldat', cells_frag.path); M(cg, 'format', ['rgba8fixed'])
 res(cg, "max(1, int(op('../resolution')[0] / 2))", "max(1, int(op('../resolution')[1] / 2))")
 uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', 96])])
-bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 40 * ' + C + 'Glass')
-gl = place(ca.create(td.glslTOP, 'glass'), 8, 0); wire(gl, cg, bl, cams[0])
-P(gl, 'pixeldat', glass_frag.path); M(gl, 'format', ['rgba8fixed']); M(gl, 'inputfiltertype', ['linear'])
+bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + C + 'Glass')
+ds = place(ca.create(td.resolutionTOP, 'glass_small'), 7, 2); wire(ds, cg)
+res(ds, "max(1, int(op('../resolution')[0] / 8))", "max(1, int(op('../resolution')[1] / 8))")
+bw = place(ca.create(td.blurTOP, 'glass_wide'), 7, 3); wire(bw, ds); P(bw, 'size', expr='3 + 40 * ' + C + 'Glass')
+for b in (bl, bw):
+    M(b, 'extend', ['mirror'])
+gl = place(ca.create(td.glslTOP, 'glass'), 8, 0); wire(gl, cg, bl, bw)
+P(gl, 'pixeldat', glass_frag.path); M(gl, 'format', ['rgba8fixed']); M(gl, 'inputfiltertype', ['linear']); M(gl, 'inputextenduv', ['mirror'])
 res(gl, "op('../resolution')[0]", "op('../resolution')[1]")
 uniforms(gl, [('uG', [C + 'Glass', C + 'Grain', 'absTime.seconds', C + 'Model.menuIndex']),
               ('uS', [ASP, 'float(%sShowinputs.eval())' % C, 'float(%sMirror.eval())' % C])])
-out_top = place(ca.create(td.outTOP, 'out1'), 9, 0); wire(out_top, gl)
+pr = place(ca.create(td.glslTOP, 'proof'), 8, -1); wire(pr, gl, cams[0])
+P(pr, 'pixeldat', proof_frag.path); M(pr, 'format', ['rgba8fixed'])
+res(pr, "op('../resolution')[0]", "op('../resolution')[1]")
+uniforms(pr, [('uS', [ASP, 'float(%sShowinputs.eval())' % C, 'float(%sMirror.eval())' % C])])
+out_top = place(ca.create(td.outTOP, 'out1'), 9, 0); wire(out_top, pr)
 
-nsm = place(ca.create(td.resolutionTOP, 'ndi_small'), 9, 1); wire(nsm, gl); res(nsm, 800, 800)
+nsm = place(ca.create(td.resolutionTOP, 'ndi_small'), 9, 1); wire(nsm, pr); res(nsm, 800, 800)
 no = place(ca.create(td.ndioutTOP, 'ndi_out'), 10, 1); wire(no, nsm)
 P(no, 'name', expr="'NODE_POOL1' if %sRole.eval() == 'pool1' else 'NODE_POOL2'" % C)
 P(no, 'active', expr=ROLE + ' == 0')
