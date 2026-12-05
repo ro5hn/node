@@ -124,7 +124,8 @@ def stage1():
     rec(bool(srcs), 'ndi discovery', ', '.join(srcs) if srcs else
         'no NDI sources visible: same Wi-Fi? client isolation? TD Local Network permission? try SMOKE sender_ip')
 
-    for k in (1, 2):
+    v5_pool = hasattr(CA.par, 'Role') and CA.par.Role.eval() != 'wall'   # v5 pools only use input 1
+    for k in ((1,) if v5_pool else (1, 2)):
         n = CA.op('ndi_in%d' % k)
         want = getattr(CA.par, 'Ndisource%d' % k).eval().lower()
         cur = str(n.par.name.eval())
