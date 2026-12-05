@@ -47,6 +47,7 @@ const server = http.createServer((req, res) => {
 
 const params = defaults();
 const lastInput = { 1: 0, 2: 0 };
+const MAX_BUFFERED = 1 << 20;   // skip camera frames for clients that stop reading
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 256 * 1024 });
 
 function send(ws, msg) {
@@ -115,7 +116,7 @@ wss.on('connection', (ws) => {
         lastInput[pool] = Date.now();
         broadcast(
           { type: 'input', pool, level: +m.level || 0, w: m.w | 0, h: m.h | 0, thumb: typeof m.thumb === 'string' ? m.thumb : '' },
-          (c) => c.role === 'surface' || c.role === 'control',
+          (c) => (c.role === 'surface' || c.role === 'control') && c.bufferedAmount < MAX_BUFFERED,
         );
         break;
       }
