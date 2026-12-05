@@ -331,7 +331,9 @@ export class World {
           }
         }
         if (seek) {
-          const want = Math.atan2(seek.y - a.y, seek.x - a.x);
+          // pools only connect through the wall: head up first when the other person is in the other pool
+          const crossing = a.y < 1 && seek.y < 1 && Math.abs(seek.x - a.x) > 1;
+          const want = crossing ? Math.atan2(1.25 - a.y, 0) : Math.atan2(seek.y - a.y, seek.x - a.x);
           let diff = want - a.heading;
           diff = Math.atan2(Math.sin(diff), Math.cos(diff));
           a.heading += diff * Math.min(1, dt * (partner ? 4 : 1.2));
