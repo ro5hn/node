@@ -68,3 +68,7 @@ html:has(.phone), body:has(.phone) { overflow: auto; }
 #match canvas { width: 72px; height: 72px; flex: 0 0 auto; }
 #match p { text-align: left !important; font-weight: 600; }
 .net { text-align: center; font-size: 13px; color: #f99; min-height: 1em; margin: 0; }
+.row.choices { grid-column: 1 / -1; }
+.seg { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+.seg button { padding: 8px 12px; font-size: 14px; }
+.seg button.on { background: #ff7a2e; border-color: #ff7a2e; color: #111; }

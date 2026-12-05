@@ -3,7 +3,7 @@
 import { randomAvatar } from '../public/dance/avatar.js';
 
 const M = 0.06;                  // keep bodies this far from the edges
-const SPACING = 0.11;            // arc length per person in a circle
+const SPACING = 0.2;             // arc length per person in a circle
 const MEET = 0.13;               // how close two people must be to connect
 const MAX_THREADS = 800;
 // gathering spots in the pools; circles that form on the wall walk down to a free one
@@ -145,13 +145,17 @@ export class World {
   // ---- circles ----
   _newCircle(x, y) {
     const id = this.nextId++;
-    const c = { id, x, y, members: [], phase: this.rand() * Math.PI * 2, dir: this.rand() < 0.5 ? -1 : 1, vx: 0, vy: 0, big: false };
+    const c = { id, x, y, members: [], born: this.t, wh: this.rand() * Math.PI * 2, phase: this.rand() * Math.PI * 2, dir: this.rand() < 0.5 ? -1 : 1, vx: 0, vy: 0, big: false };
     this.circles.set(id, c);
     return c;
   }
 
+  isOpen(c) {
+    return !c.big && c.members.length < this.P.Minloop;
+  }
+
   radius(c) {
-    return Math.min(0.42, Math.max(0.06, (c.members.length * SPACING) / (Math.PI * 2)));
+    return Math.min(0.42, Math.max(0.09, (c.members.length * SPACING) / (Math.PI * 2)));
   }
 
   _join(a, c, connect = true) {
@@ -164,6 +168,7 @@ export class World {
       at = Math.ceil(slot) % (n + 1);
     }
     c.members.splice(at, 0, a.id);
+    if (connect && c.members.length === this.P.Minloop && !c.big) this.events.push({ type: 'loop', x: c.x, y: c.y, n: c.members.length });
     a.circle = c.id;
     a.restless = 0;
     a.partner = null;
@@ -233,7 +238,19 @@ export class World {
     // circles: spin, drift, keep apart, stay inside the space
     const circles = [...this.circles.values()];
     for (const c of circles) {
-      if ((c.slot === undefined || (c.slot < 0 && Math.floor(this.t) !== Math.floor(this.t - dt))) && !c.big) {
+      const open = this.isOpen(c);
+      if (open) {
+        c.slot = undefined;
+        if (!c.openSince) c.openSince = this.t;
+        if (this.t - c.openSince > 30) {
+          for (const id of [...c.members]) { const g = this.agents.get(id); if (g) this._leaveCircle(g, 3); }
+          continue;
+        }
+        c.wh += (this.rand() - 0.5) * 2 * dt;
+        c.x += Math.cos(c.wh) * 0.05 * tempo * dt;
+        c.y += Math.sin(c.wh) * 0.05 * tempo * dt;
+      } else c.openSince = 0;
+      if (!open && (c.slot === undefined || (c.slot < 0 && Math.floor(this.t) !== Math.floor(this.t - dt))) && !c.big) {
         const taken = new Set(circles.filter((o) => o !== c).map((o) => o.slot));
         let bd = Infinity;
         c.slot = -1;
@@ -304,7 +321,9 @@ export class World {
         const k = 10;
         a.vx += ((tx - a.x) * k - a.vx * 2 * Math.sqrt(k)) * dt;
         a.vy += ((ty - a.y) * k - a.vy * 2 * Math.sqrt(k)) * dt;
-        if (this.t >= a.holdUntil && !c.big) {
+        if (this.isOpen(c)) {
+          // waiting for more people to close the loop
+        } else if (this.t >= a.holdUntil && !c.big) {
           const rate = (0.015 + 0.06 * (1 - P.Stickiness)) * (0.4 + 1.2 * a.spec.personality);
           a.restless += dt * rate * (0.5 + this.rand());
           if (a.restless > 1) this._leaveCircle(a, 6 + this.rand() * 6);
@@ -326,7 +345,8 @@ export class World {
               if (!bc || bc.members.length >= P.Maxcircle || bc.big) continue;
               if (bc.id === a.lastCircle && this.t - a.lastLeft < 15) continue;
             } else if (b.cooldown > 0) continue;
-            const d = Math.hypot(b.x - a.x, b.y - a.y);
+            let d = Math.hypot(b.x - a.x, b.y - a.y);
+            if (b.circle && this.isOpen(this.circles.get(b.circle))) d *= 0.5;
             if (d < sd) (sd = d), (seek = b);
           }
         }
@@ -412,7 +432,8 @@ export class World {
       a.push(g.id, +g.x.toFixed(4), +g.y.toFixed(4), flags);
     }
     const c = [];
-    for (const k of this.circles.values()) c.push([+k.x.toFixed(4), +k.y.toFixed(4), +this.radius(k).toFixed(4), ...k.members]);
+    // R < 0 marks an open chain still waiting to close its loop
+    for (const k of this.circles.values()) c.push([+k.x.toFixed(4), +k.y.toFixed(4), +(this.radius(k) * (this.isOpen(k) ? -1 : 1)).toFixed(4), ...k.members]);
     return { type: 'f', t: +this.t.toFixed(2), a, c };
   }
 }

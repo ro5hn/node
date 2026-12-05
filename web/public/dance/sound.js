@@ -37,7 +37,7 @@ export function createChord() {
       for (const c of scene.cur.circles) {
         if (c[0] < x0 || c[0] > x1 || c[1] < y0 || c[1] > y1) continue;
         circles++;
-        biggest = Math.max(biggest, c.length - 3);
+        if (c[2] > 0) biggest = Math.max(biggest, c.length - 3);
       }
       const now = ac.currentTime;
       const night = scene.P.Night > 0.5;

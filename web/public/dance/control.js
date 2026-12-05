@@ -45,6 +45,11 @@ function show(k) {
   const el = inputs[k];
   if (!el) return;
   const p = PARAMS.find((x) => x.key === k);
+  if (p.choices) {
+    [...el.seg.children].forEach((b, i) => b.classList.toggle('on', i === P[k]));
+    el.out.textContent = p.choices[P[k]];
+    return;
+  }
   if (p.toggle) el.input.checked = P[k] > 0.5;
   else el.input.value = P[k];
   el.out.textContent = fmt(p, P[k]);
@@ -61,6 +66,22 @@ for (const p of PARAMS) {
   row.className = 'row';
   const id = `p_${p.key}`;
   row.innerHTML = `<label for="${id}">${p.label}</label><output></output>`;
+  if (p.choices) {
+    row.className = 'row choices';
+    const seg = document.createElement('div');
+    seg.className = 'seg';
+    p.choices.forEach((name, i) => {
+      const b = document.createElement('button');
+      b.textContent = name;
+      b.onclick = () => set(p.key, i);
+      seg.appendChild(b);
+    });
+    row.appendChild(seg);
+    box.appendChild(row);
+    inputs[p.key] = { seg, out: row.querySelector('output') };
+    show(p.key);
+    continue;
+  }
   const input = document.createElement('input');
   input.id = id;
   if (p.toggle) {
