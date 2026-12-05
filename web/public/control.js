@@ -115,4 +115,5 @@ world.onFrame = () => {
     pending = {};
   }
   if (!world.link.online) document.getElementById('status').textContent = 'server offline: changes stay on this screen';
+  else if (world.link.denied) document.getElementById('status').textContent = 'wrong or missing ?key= : changes stay on this screen';
 };

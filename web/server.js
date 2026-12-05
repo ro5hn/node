@@ -3,6 +3,7 @@
 //   iPad inputs   -> audio level + camera thumbnail -> every surface
 // Each surface runs its own copy of the world on its GPU; only inputs and params travel.
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,7 @@ import { WebSocketServer } from 'ws';
 import { defaults, clampParam } from './public/params.js';
 
 const PORT = Number(process.env.PORT) || 8080;
+const KEY = process.env.NODE_KEY || '';   // if set, only pages opened with ?key=<KEY> can change the world
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -66,6 +68,13 @@ function assignPool(ws) {
   send(ws, { type: 'assign', surface: ws.surface });
 }
 
+function keyOk(k) {
+  if (!KEY) return true;
+  const a = Buffer.from(String(k ?? ''));
+  const b = Buffer.from(KEY);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 function status() {
   const count = {};
   for (const ws of wss.clients) {
@@ -87,13 +96,16 @@ wss.on('connection', (ws) => {
       return;
     }
     if (!m || typeof m !== 'object') return;
+    if (m.type !== 'hello' && !ws.authed) return;
     switch (m.type) {
       case 'hello':
         ws.role = String(m.role || 'surface');
         ws.surface = m.surface ? String(m.surface) : undefined;
         ws.pool = m.pool === 2 ? 2 : 1;
+        ws.authed = keyOk(m.key);
         if (ws.surface === 'auto-square') assignPool(ws);
-        if (ws.role === 'control') send(ws, status());
+        if ((ws.role === 'control' || ws.role === 'input') && !ws.authed) send(ws, { type: 'denied' });
+        else if (ws.role === 'control') send(ws, status());
         break;
       case 'set': {
         const changed = {};
@@ -124,9 +136,10 @@ wss.on('connection', (ws) => {
   });
 });
 
-setInterval(() => broadcast(status(), (c) => c.role === 'control'), 2000);
+setInterval(() => broadcast(status(), (c) => c.role === 'control' && c.authed), 2000);
 
 server.listen(PORT, () => {
   console.log(`Bio game of NODE on http://localhost:${PORT}`);
+  if (!KEY) console.log('  NODE_KEY not set: anyone who can open the pages can change the world');
   console.log('  /?surface=wall | pool1 | pool2 | auto | atlas   /?surface=control   /?surface=input&pool=1|2');
 });

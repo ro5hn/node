@@ -113,6 +113,8 @@ cd web && npm install && npm start      # http://localhost:8080
 | `/?surface=control` | God mode for the kiosk: sliders, reset, drag to seed life |
 | `/?surface=input&pool=1` (or `2`) | iPad camera + mic station for a pool |
 
+Set `NODE_KEY=<secret> npm start` when the server is public. The control and iPad pages then need `&key=<secret>`; without it they can't change the world or send input. Wall and pool pages only watch, so they don't need the key.
+
 Add `&debug=1` (or press `d`) for fps, connection and density. Double-click a surface for fullscreen. Camera and mic need HTTPS (or localhost). Audio starts after the first click or tap. With no input for 8 s, *Autofeed* adds fake audio bursts so the world keeps growing.
 
 ## Known gaps / next steps

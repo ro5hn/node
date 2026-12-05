@@ -81,7 +81,8 @@ function loop(now) {
     for (let i = 0; i < lum.length; i++) lum[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
     link.send({ type: 'input', pool, level, w, h, thumb: encodeThumb(lum) });
   }
-  if (stream) status.textContent = link.online ? 'Sending to the room' : 'Server offline, retrying...';
+  if (link.denied) status.textContent = 'Wrong or missing ?key= in the URL: nothing is sent';
+  else if (stream) status.textContent = link.online ? 'Sending to the room' : 'Server offline, retrying...';
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
