@@ -28,6 +28,7 @@ const world = runWorld(canvas, {
 const P = world.P;
 
 function fmt(p, v) {
+  if (p.choices) return p.choices[Math.round(v)] || '';
   return p.toggle ? (v > 0.5 ? 'on' : 'off') : p.max <= 0.1 ? v.toFixed(4) : v.toFixed(2);
 }
 
@@ -63,7 +64,7 @@ for (const group of ['god', 'inputs']) {
       input.addEventListener('change', () => set(p.key, input.checked ? 1 : 0));
       row.insertBefore(input, row.querySelector('output'));
     } else {
-      Object.assign(input, { type: 'range', min: p.min, max: p.max, step: (p.max - p.min) / 500 });
+      Object.assign(input, { type: 'range', min: p.min, max: p.max, step: p.choices ? 1 : (p.max - p.min) / 500 });
       input.addEventListener('input', () => set(p.key, Number(input.value)));
       row.appendChild(input);
     }

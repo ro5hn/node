@@ -183,14 +183,15 @@ export class Sim {
   }
 
   // Draw this surface's window of the world to the canvas.
-  render(surface, P, showInputs) {
+  render(surface, P, showInputs, look) {
     const gl = this.gl;
     const rect = RECTS[surface] || RECTS.atlas;
     this._pass(this.prog.display, null, (loc) => {
       this._bind(loc, 'uWorld', 0, this.targets[this.cur].tex);
       this._bindCams(loc);
       gl.uniform4f(loc.uRect, rect[0], rect[1], rect[2], rect[3]);
-      gl.uniform4f(loc.uLook, P.Hue, this.time, showInputs ? 1 : 0, 0);
+      gl.uniform4f(loc.uLook, P.Hue, this.time, showInputs ? 1 : 0, look ?? P.Look);
+      gl.uniform1f(loc.uWall, surface === 'wall' ? 1 : 0);
       gl.uniform2f(loc.uLevel, this.levels[0] * P.Audiogain, this.levels[1] * P.Audiogain);
       gl.uniform1f(loc.uMirror, P.Mirror);
       gl.uniform2f(loc.uRes, this.canvas.width, this.canvas.height);

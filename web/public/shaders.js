@@ -155,10 +155,11 @@ void main(){
 export const DISPLAY = HEAD + CAMS + `
 uniform sampler2D uWorld;
 uniform vec4 uRect;     // world rect for this surface (uv)
-uniform vec4 uLook;     // hue shift, time, show input square, 0
+uniform vec4 uLook;     // hue shift, time, show input square, look (0 deep sea, 1 petri, 2 riso, 3 oil slick)
 uniform vec2 uLevel;    // audio levels pool 1, pool 2
 uniform float uMirror;
 uniform vec2 uRes;      // output size in px
+uniform float uWall;
 vec3 hueRotate(vec3 c, float a){
   const vec3 k = vec3(0.57735);
   float ca = cos(a);
@@ -168,16 +169,111 @@ vec3 species(float d){
   vec3 a = vec3(1.0, 0.42, 0.12), m = vec3(0.7, 0.25, 1.0), b = vec3(0.1, 0.6, 1.0);
   return d < 0.5 ? mix(a, m, d * 2.0) : mix(m, b, d * 2.0 - 1.0);
 }
+vec3 duo(float d, vec3 a, vec3 b){ return mix(a, b, smoothstep(0.2, 0.8, d)); }
+vec2 PX;
+float V(vec2 uv){ return texture(uWorld, uv).g; }
+float ring(vec2 uv, float r){
+  float acc = 0.0;
+  for (int i = 0; i < 8; i++) { float a = float(i) * 0.785398 + r; acc += V(uv + vec2(cos(a), sin(a)) * r * PX); }
+  return acc / 8.0;
+}
+float hab(vec2 w){ return (w.y >= 1.0 || abs(w.x - 1.0) <= 0.5 || abs(w.x - 3.0) <= 0.5) ? 1.0 : 0.0; }
+float halftone(vec2 fc, float cell, float ang, float cover){
+  mat2 R = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
+  vec2 g = R * fc / cell;
+  float d = length(fract(g) - 0.5);
+  float rad = sqrt(clamp(cover, 0.0, 1.0)) * 0.72;
+  return 1.0 - smoothstep(rad - 0.08, rad + 0.08, d);
+}
 void main(){
   vec2 duv = uRect.xy + vUV * uRect.zw;
+  PX = 1.0 / vec2(textureSize(uWorld, 0));
   vec4 s = texture(uWorld, duv);
-  vec2 px = 1.0 / vec2(textureSize(uWorld, 0));
-  float gx = texture(uWorld, duv + vec2(px.x, 0.0)).g - texture(uWorld, duv - vec2(px.x, 0.0)).g;
-  float gy = texture(uWorld, duv + vec2(0.0, px.y)).g - texture(uWorld, duv - vec2(0.0, px.y)).g;
-  float shade = clamp(0.55 + (gx - gy) * 3.0, 0.0, 1.0);
+  vec2 w = duv * vec2(4.0, 2.0);
+  float t = uLook.y;
+  int look = int(uLook.w + 0.5);
+  float gx = V(duv + vec2(PX.x * 1.5, 0.0)) - V(duv - vec2(PX.x * 1.5, 0.0));
+  float gy = V(duv + vec2(0.0, PX.y * 1.5)) - V(duv - vec2(0.0, PX.y * 1.5));
+  vec3 n = normalize(vec3(-gx * 6.0, -gy * 6.0, 1.0));
   float body = smoothstep(0.08, 0.3, s.g);
-  vec3 col = hueRotate(species(s.b), uLook.x * 6.2831853);
-  vec3 c = mix(vec3(0.01, 0.012, 0.03), col * (0.5 + 0.8 * shade), body) + col * s.a * 0.6;
+  float edge = clamp(length(vec2(gx, gy)) * 5.0, 0.0, 1.0);
+  float inHab = hab(w);
+  vec2 sp = vUV * uRes / uRes.y;              // screen space, 1 unit = screen height
+  float vig = 1.0 - 0.35 * pow(length(vUV - 0.5) * 1.3, 2.5);
+  vec3 c;
+
+  if (look == 1) {
+    // Petri dish: stained cells on agar under a microscope
+    vec3 agar = vec3(0.95, 0.92, 0.85) * (0.96 + 0.06 * vnoise(w * 40.0)) - 0.05 * vnoise(w * 3.0 + 7.0);
+    agar = mix(agar * 0.82, agar, inHab);
+    vec3 stain = hueRotate(duo(s.b, vec3(0.86, 0.32, 0.5), vec3(0.32, 0.2, 0.62)), uLook.x * 6.2831853);
+    float rb = V(duv + PX * 0.8), bb = V(duv - PX * 0.8);
+    vec3 dens = vec3(smoothstep(0.08, 0.3, rb), body, smoothstep(0.08, 0.3, bb));
+    float grain = 0.75 + 0.5 * vnoise(w * 160.0);
+    c = agar * mix(vec3(1.0), stain, dens * 0.35 * grain);
+    float memb = smoothstep(0.15, 0.6, edge) * smoothstep(0.02, 0.15, s.g);
+    c = mix(c, stain * 0.55 * agar, memb * 0.8);                       // darker membranes
+    vec2 cellId = floor(w * 90.0);
+    vec2 nuc = cellId + 0.3 + 0.4 * hash22(cellId);
+    float dn = length(w * 90.0 - nuc);
+    float nucleus = (1.0 - smoothstep(0.12, 0.2, dn)) * step(0.55, hash12(cellId + 3.1)) * body;
+    c = mix(c, stain * 0.35, nucleus * 0.85);
+    c += 0.25 * s.a * stain * body;
+    c *= vig;
+  } else if (look == 2) {
+    // Risograph: two fluorescent inks, halftone, misregistered, on paper
+    vec3 paper = vec3(0.97, 0.95, 0.9) - 0.04 * vnoise(w * 220.0) - 0.03 * vnoise(w * 9.0);
+    paper = mix(paper * vec3(0.93, 0.92, 0.9), paper, inHab);
+    vec2 mis = vec2(2.0, -1.5) * PX;
+    float b2 = smoothstep(0.06, 0.3, V(duv + mis)), b1 = body;
+    float sb = texture(uWorld, duv + mis).b;
+    float cell = uRes.y / (uWall > 0.5 ? 110.0 : 85.0);
+    float pink = max(halftone(gl_FragCoord.xy, cell, 0.26, b1 * (1.0 - s.b) * 0.85 + s.a * 0.3), step(0.35, edge) * b1 * (1.0 - s.b));
+    float blue = max(halftone(gl_FragCoord.xy, cell, 1.31, b2 * sb * 0.85 + s.a * 0.3), step(0.35, edge) * b2 * sb);
+    vec3 inkP = hueRotate(vec3(1.0, 0.28, 0.55), uLook.x * 6.2831853), inkB = hueRotate(vec3(0.0, 0.47, 0.8), uLook.x * 6.2831853);
+    float yel = halftone(gl_FragCoord.xy, cell * 1.6, 0.79, 0.12 * vnoise(w * 2.0 + t * 0.02));
+    c = paper * mix(vec3(1.0), vec3(1.0, 0.86, 0.2), yel * 0.6);
+    c *= mix(vec3(1.0), inkP, pink * 0.92);
+    c *= mix(vec3(1.0), inkB, blue * 0.92);
+  } else if (look == 3) {
+    // Oil slick: thin-film iridescence with contour lines
+    vec3 bg = vec3(0.025, 0.025, 0.035) + 0.03 * vnoise(w * 2.0 + t * 0.03);
+    float soft = ring(duv, 3.0);
+    float film = soft * 5.0 + vnoise(w * 7.0 + t * 0.05) * 0.9 + s.b * 0.35 + dot(n.xy, vec2(0.7, 0.4)) * 1.2 + t * 0.03 + uLook.x;
+    vec3 irid = 0.5 + 0.5 * cos(6.2831853 * (film + vec3(0.0, 0.33, 0.67)));
+    float fres = pow(1.0 - n.z, 1.5);
+    vec3 L = normalize(vec3(-0.4, 0.6, 0.7));
+    float spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 40.0);
+    c = mix(bg, irid * (0.35 + 0.9 * fres + 0.3 * body), body);
+    float iso = abs(fract(soft * 14.0) - 0.5);
+    c += vec3(0.9) * (1.0 - smoothstep(0.0, 0.06, iso)) * smoothstep(0.02, 0.1, soft) * 0.35;
+    c += spec * body * 0.9 + s.a * irid * 0.4;
+    c *= vig;
+  } else {
+    // Deep sea: bioluminescent membranes, soft bloom, caustics and drifting plankton
+    vec2 cw = w * 6.0;
+    float cau = pow(1.0 - abs(sin(vnoise(cw + t * 0.05) * 12.0) * sin(vnoise(cw * 1.3 - t * 0.04 + 5.0) * 12.0)), 24.0);
+    vec3 bg = mix(vec3(0.004, 0.012, 0.03), vec3(0.01, 0.045, 0.075), 0.4 + 0.3 * vnoise(w * 1.5));
+    bg += vec3(0.015, 0.045, 0.06) * cau;
+    bg *= mix(0.45, 1.0, inHab);
+    vec2 pg = sp * 70.0 + vec2(0.0, -t * 1.5);
+    vec2 pid = floor(pg);
+    float pd = length(fract(pg) - 0.25 - 0.5 * hash22(pid));
+    bg += vec3(0.3, 0.6, 0.7) * (1.0 - smoothstep(0.0, 0.06, pd)) * step(0.93, hash12(pid)) * (0.5 + 0.5 * sin(t * 2.0 + hash12(pid + 1.0) * 30.0)) * 0.6;
+    vec3 col = hueRotate(duo(s.b, vec3(1.0, 0.45, 0.2), vec3(0.15, 0.85, 1.0)), uLook.x * 6.2831853);
+    vec3 L = normalize(vec3(-0.3, 0.5, 0.8));
+    float spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 30.0);
+    float rim = smoothstep(0.1, 0.7, edge) * body;
+    float glow = ring(duv, 4.0) * 0.6 + ring(duv, 10.0) * 0.5 + ring(duv, 22.0) * 0.45;
+    c = bg;
+    c = mix(c, col * 0.12 + bg, body * 0.8);                 // translucent jelly
+    c += col * rim * 1.4;                                     // glowing membrane
+    c += col * glow * 0.9;                                    // bloom
+    c += vec3(1.0, 0.97, 0.9) * spec * body * 0.5;
+    c += mix(col, vec3(1.0), 0.5) * s.a * body * 0.8;         // energy
+    c *= vig;
+    c = 1.0 - exp(-c * 1.4);
+  }
 
   // proof-of-input square: left = pool 1 input, right = pool 2 input
   if (uLook.z > 0.5) {

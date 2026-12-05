@@ -43,7 +43,7 @@ world.onFrame = () => {
     world.link.send({ type: 'hello', ...hello() });
   }
   const s = surface();
-  world.sim.render(s, world.P, world.P.Showinputs > 0.5 && (s === 'wall' || s === 'atlas'));
+  world.sim.render(s, world.P, world.P.Showinputs > 0.5 && (s === 'wall' || s === 'atlas'), q.has('look') ? Number(q.get('look')) : undefined);
   if (drone) drone.update(world.sim.density, world.P.Volume);
   if (debug.style.display !== 'none' && ++tick % 15 === 0) {
     const now = performance.now();
