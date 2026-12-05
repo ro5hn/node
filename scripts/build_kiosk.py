@@ -176,8 +176,9 @@ h1{font:300 54px/1 var(--serif);margin:34px 0 8px;letter-spacing:-.01em}
 .tr .k{position:absolute;top:12px;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:var(--lime);box-shadow:0 0 0 6px rgba(212,239,58,.28)}
 footer{grid-area:ft;background:rgba(255,255,255,.85);border:1px solid var(--line);border-radius:16px;padding:14px 20px;font-size:14px;color:var(--mute)}
 footer b{color:var(--ink);font-weight:500}
-@media (orientation:portrait){.wrap{grid-template-columns:1fr 1.2fr;grid-template-rows:auto 1fr auto;grid-template-areas:'side prev' 'sl sl' 'ft ft'}
- h1{font-size:40px;margin-top:20px}.s{max-height:none}.modes button{min-height:56px}}
+@media (orientation:portrait){.wrap{grid-template-columns:1fr 1.2fr;grid-template-rows:minmax(0,40%) minmax(0,1fr) auto;grid-template-areas:'side prev' 'sl sl' 'ft ft'}
+ h1{font-size:36px;margin:14px 0 4px}.sub{margin-bottom:12px}.modes{gap:8px}.modes button{min-height:0;padding:0 14px}
+ .s{max-height:none;min-height:0;padding:8px 20px;justify-content:center;gap:2px}.s em{display:none}.s .v{font-size:24px}}
 </style></head><body>
 <div class="wrap">
  <div class="side"><div class="brand"><i>&#10035;</i>NODE</div><h1>Shape the colony</h1><div class="sub">Choose a species, then tune its world.</div>
