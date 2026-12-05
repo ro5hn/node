@@ -202,7 +202,7 @@ def onValueChange(channel, sampleIndex, val, prev):
         return
     key = name[:1].upper() + name[1:].lower()
     p = getattr(parent().par, key, None)
-    if p is None or key in ('Role', 'Ndisource1', 'Ndisource2', 'Oscport', 'Videofile'):
+    if p is None or key in ('Role', 'Ndisource1', 'Ndisource2', 'Oscport'):
         return
     if p.isPulse:
         if val > 0.5:
@@ -433,7 +433,7 @@ def fill(p, k, default):
 def onFrameStart(frame):
     if frame % 6:
         return
-    has1 = op('cam1').par.index.eval() >= 1
+    has1 = op('cam1').par.index.eval() == 1
     has2 = op('cam2').par.index.eval() == 1
     if parent().par.Role.eval() == 'wall':
         p1 = fill(peaks(op('hist1'), 2) if has1 else [], 2, (DEFAULT[1], DEFAULT[2]))
@@ -507,7 +507,7 @@ def onFrameStart(frame):
     n = int(alive.sum())
     if wall:
         for side, cam in ((0, 'cam1'), (1, 'cam2')):
-            rate = _p('Audioseed') * (0.06 if op(cam).par.index.eval() >= 1 else 0.01)
+            rate = _p('Audioseed') * (0.06 if op(cam).par.index.eval() == 1 else 0.01)
             if n < maxn and rng.random() < rate * speed:
                 _spawn(True, asp, side, pal, 0.3)
                 n += 1
@@ -648,7 +648,7 @@ cc = op('/template/custom_content')
 old = cc.op('ca')
 keep = {}
 if old is not None:
-    for n in ('Ndiextraips', 'Oscport', 'Ndisource1', 'Ndisource2', 'Role', 'Model', 'Videofile'):
+    for n in ('Ndiextraips', 'Oscport', 'Ndisource1', 'Ndisource2', 'Role', 'Model'):
         if hasattr(old.par, n):
             keep[n] = getattr(old.par, n).eval()
     old.destroy()
@@ -662,7 +662,6 @@ addmenu(ip, 'Role', 'Role', ['pool1', 'pool2', 'wall'], ['LED pool 1', 'LED pool
 addstr(ip, 'Ndisource1', 'NDI source 1 contains (pool: camera, wall: pool 1)', keep.get('Ndisource1', 'iPad'))
 addstr(ip, 'Ndisource2', 'NDI source 2 contains (wall: pool 2)', keep.get('Ndisource2', 'NODE_POOL2'))
 addstr(ip, 'Ndiextraips', 'NDI extra IPs (sender IPs)', keep.get('Ndiextraips', ''))
-addstr(ip, 'Videofile', 'Test video file (pools; replaces NDI source 1; audio from same-name .wav)', keep.get('Videofile', ''))
 addnum(ip, 'int', 'Oscport', 'OSC in port', int(keep.get('Oscport', 7001)), 1024, 65535)
 addtog(ip, 'Mirror', 'Mirror camera', True)
 lk = ca.appendCustomPage('Look')
@@ -678,7 +677,6 @@ ca.par.Showinputs.default = ca.par.Showinputs.val = False
 C = 'parent().par.'
 ROLE = "(1 if %sRole.eval() == 'wall' else 0)" % C
 ASP = "(4.0 if %sRole.eval() == 'wall' else 1.0)" % C
-VIDEO = "(%sRole.eval() != 'wall' and bool(%sVideofile.eval().strip()))" % (C, C)
 
 def cdat(name, text, x, y, optype=td.textDAT):
     d = place(ca.create(optype, name), x, y)
@@ -712,28 +710,13 @@ for k in (1, 2):
     for ch in ('colorr', 'colorg', 'colorb'):
         P(blk, ch, 0.0)
     cam = place(ca.create(td.switchTOP, 'cam%d' % k), 1, row)
-    ndi_ok = "(1 if (op('ndi_in%d').width > 160 and not op('ndi_in%d').errors()) else 0)" % (k, k)
-    if k == 1:
-        mv = place(ca.create(td.moviefileinTOP, 'video_in1'), 0, row - 1)
-        P(mv, 'file', expr=C + 'Videofile'); P(mv, 'play', expr=VIDEO)
-        M(mv, 'playmode', ['sequential'])
-        wire(cam, blk, n, mv)
-        P(cam, 'index', expr="2 if %s else %s" % (VIDEO, ndi_ok))
-    else:
-        wire(cam, blk, n)
-        P(cam, 'index', expr=ndi_ok)
+    wire(cam, blk, n)
+    P(cam, 'index', expr="1 if (op('ndi_in%d').width > 160 and not op('ndi_in%d').errors()) else 0" % (k, k))
     small = place(ca.create(td.resolutionTOP, 'small%d' % k), 2, row); wire(small, cam); res(small, 64, 36)
     hist = place(ca.create(td.glslTOP, 'hist%d' % k), 3, row); wire(hist, small)
     P(hist, 'pixeldat', hist_frag.path); res(hist, 36, 1); M(hist, 'format', ['rgba32float'])
     au = place(ca.create(td.audiondiCHOP, 'ndi_audio%d' % k), 0, row + 2)
     P(au, 'ndiintop', n.path)
-    if k == 1:
-        va = place(ca.create(td.audiofileinCHOP, 'video_audio1'), 0, row + 3)
-        P(va, 'file', expr=C + "Videofile.eval().rsplit('.', 1)[0] + '.wav'"); P(va, 'play', expr=VIDEO)
-        M(va, 'playmode', ['sequential']); P(va, 'repeat', True)
-        asw = place(ca.create(td.switchCHOP, 'audio_src1'), 1, row + 3); wire(asw, au, va)
-        P(asw, 'index', expr="1 if %s else 0" % VIDEO)
-        au = asw
     rms = place(ca.create(td.analyzeCHOP, 'rms%d' % k), 1, row + 2); wire(rms, au)
     M(rms, 'function', ['rmspower', 'rms'])
     lag = place(ca.create(td.lagCHOP, 'lag%d' % k), 2, row + 2); wire(lag, rms)
