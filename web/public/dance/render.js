@@ -206,7 +206,7 @@ export function createScene() {
       const leaving = flags & 2;
       const alpha = (a.ghost ? 0.55 : 1) * (night ? 0.6 : 1) * (leaving ? 0.6 + 0.4 * Math.sin(t * 3) : 1);
       drawAvatar(ctx, a.spec, px, py, r, { t: t + id * 0.37, beat: flags & 1 ? tempo : tempo * 0.6, alpha, wave: leaving ? 1 : 0 });
-      if (labels && P.Names > 0.5 && !a.ghost && !a.hidden && a.spec.name) {
+      if (labels && P.Names > 0.5 && !a.ghost && !a.hidden && !(flags & 8) && a.spec.name) {
         ctx.font = `600 ${fontPx}px -apple-system, Helvetica, Arial, sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillStyle = `rgba(255,255,255,${0.85 * alpha})`;
