@@ -242,7 +242,7 @@ export class World {
       if (open) {
         c.slot = undefined;
         if (!c.openSince) c.openSince = this.t;
-        if (this.t - c.openSince > 30) {
+        if (this.t - c.openSince > 30 && !c.members.some((id) => this.agents.get(id)?.holdUntil > this.t)) {
           for (const id of [...c.members]) { const g = this.agents.get(id); if (g) this._leaveCircle(g, 3); }
           continue;
         }
