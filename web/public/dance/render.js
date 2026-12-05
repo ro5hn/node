@@ -34,7 +34,9 @@ export function createScene() {
       S.threads = m.threads.slice();
       S.anchors = new Map(Object.entries(m.anchors).map(([k, v]) => [+k, v]));
     } else if (m.type === 'params') Object.assign(S.P, m.params);
-    else if (m.type === 'add') S.avatars.set(m.id, { ...(S.avatars.get(m.id) || {}), spec: m.spec, ghost: m.ghost });
+    else if (m.type === 'spec') {
+      if (S.avatars.has(m.id)) S.avatars.get(m.id).spec = m.spec;
+    } else if (m.type === 'add') S.avatars.set(m.id, { ...(S.avatars.get(m.id) || {}), spec: m.spec, ghost: m.ghost });
     else if (m.type === 'del') {
       S.avatars.delete(m.id);
       S.anchors.set(m.id, [m.x, m.y]);
@@ -509,12 +511,13 @@ function figure(ctx, style, x, y, r, up, hands, color, t, beat, leaving) {
 // Haring / Dubuffet: chunky outlined people. A closed loop fuses into one outlined body with
 // striped cells inside, eyes scattered over it, and motion marks around it.
 function haringScene(ctx, S, pos, ring, X, Y, r, t, tempo, night) {
+  for (const [k, L] of LIFE) if (t - L.seen > 5) LIFE.delete(k);
   const groups = [];
   const inRing = new Set();
   for (const c of S.cur.circles) {
     const ids = c.slice(3).filter((id) => pos.has(id) && S.avatars.has(id));
     ids.forEach((id) => inRing.add(id));
-    if (ids.length) groups.push({ ids, c, open: c[2] < 0, key: c.slice(3).reduce((a, b) => a * 31 + b, 7) });
+    if (ids.length) groups.push({ ids, c, open: c[2] < 0, key: [...c.slice(3)].sort((a, b) => a - b).reduce((a, b) => (a * 31 + b) % 1e9, 7) });
   }
   for (const id of pos.keys()) if (!inRing.has(id) && S.avatars.has(id)) groups.push({ ids: [id], solo: true, key: id });
   const lw = r * 0.46;
@@ -557,6 +560,8 @@ function haringScene(ctx, S, pos, ring, X, Y, r, t, tempo, night) {
         ctx.stroke();
         ctx.beginPath();
         ctx.arc(m.J.head[0], m.J.head[1], r * 0.4 * (m.spec.head || 1) + extra, 0, Math.PI * 2);
+        // the head carries a patch of colour picked up from someone in a loop
+        if (!extra && m.spec.patch != null) ctx.fillStyle = COLORS[m.spec.patch];
         ctx.fill();
       }
     };
@@ -603,17 +608,22 @@ function haringScene(ctx, S, pos, ring, X, Y, r, t, tempo, night) {
         ctx.fillStyle = men[i].color;
         ctx.fill();
         ctx.clip();
-        const kind = [2, 0, 1][men[i].spec.fill ?? (g.key + i) % 3];
-        ctx.strokeStyle = '#111';
-        ctx.fillStyle = '#111';
-        ctx.lineWidth = Math.max(1, r * 0.07);
-        const span = r * 6;
-        if (kind === 0) {
+        // a maze-growing Life grid runs inside the loop; each person's fill decides how their cell shows it
+        const f = men[i].spec.fill ?? 0;
+        if (f) {
+          const G = lifeGrid(g.key, t);
+          const R0 = Math.max(...hips.map((h) => Math.hypot(h[0] - cx, h[1] - cy))) + lw;
+          const cs = (2 * R0) / LN;
+          ctx.fillStyle = '#111';
           ctx.beginPath();
-          for (let d = -span; d < span; d += r * 0.32) ctx.moveTo(cx + d - span, cy - span), ctx.lineTo(cx + d + span, cy + span);
-          ctx.stroke();
-        } else if (kind === 1) {
-          for (let x = cx - span; x < cx + span; x += r * 0.4) for (let y = cy - span; y < cy + span; y += r * 0.4) ctx.fillRect(x, y, r * 0.09, r * 0.09);
+          for (let y = 0; y < LN; y++) for (let x = 0; x < LN; x++) {
+            if (!G[y * LN + x]) continue;
+            const px = cx - R0 + x * cs;
+            const py = cy - R0 + y * cs;
+            if (f === 1) ctx.rect(px, py + cs * 0.3, cs, cs * 0.4);
+            else ctx.moveTo(px + cs * 0.8, py + cs / 2), ctx.arc(px + cs / 2, py + cs / 2, cs * 0.3, 0, Math.PI * 2);
+          }
+          ctx.fill();
         }
         ctx.restore();
       }
@@ -644,6 +654,37 @@ function haringScene(ctx, S, pos, ring, X, Y, r, t, tempo, night) {
       }
     }
   }
+}
+
+// Mazectric (B3/S1234) on a small torus, seeded from the loop's members, with a little noise so it never freezes
+const LN = 14;
+const LIFE = new Map();
+function lifeGrid(key, t) {
+  const gen = Math.floor(t * 5);
+  let L = LIFE.get(key);
+  if (!L) {
+    let s = key >>> 0 || 1;
+    const rnd = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
+    const g = new Uint8Array(LN * LN);
+    for (let i = 0; i < g.length; i++) g[i] = rnd() < 0.3 ? 1 : 0;
+    L = { g, gen, rnd };
+    LIFE.set(key, L);
+  }
+  L.seen = t;
+  for (let k = Math.min(5, gen - L.gen); k > 0; k--) L.g = lifeStep(L.g, L.rnd);
+  L.gen = gen;
+  return L.g;
+}
+function lifeStep(g, rnd) {
+  const n = new Uint8Array(g.length);
+  for (let y = 0; y < LN; y++) for (let x = 0; x < LN; x++) {
+    let k = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) k += g[((y + dy + LN) % LN) * LN + ((x + dx + LN) % LN)];
+    const i = y * LN + x;
+    n[i] = g[i] ? (k >= 1 && k <= 4 ? 1 : 0) : k === 3 ? 1 : 0;
+    if (rnd() < 0.003) n[i] ^= 1;
+  }
+  return n;
 }
 
 // stripes or dots along the limbs, from each figure's body fill

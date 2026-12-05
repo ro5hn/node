@@ -297,6 +297,34 @@ export class World {
       if (c.big && this.t > 0 && c.members.length < 2) this.circles.delete(c.id);
     }
 
+    // graph cellular automaton: people are cells, loop-mates are neighbours. Cyclic rule
+    // (plain -> stripes -> dots -> plain): a neighbour one step ahead passes on its fill and a patch of its colour.
+    if (Math.floor(this.t / 3) !== Math.floor((this.t - dt) / 3)) {
+      const next = [];
+      for (const c of this.circles.values()) {
+        if (c.big || this.isOpen(c)) continue;
+        const n = c.members.length;
+        c.members.forEach((id, i) => {
+          const a = this.agents.get(id);
+          if (!a) return;
+          const f = a.spec.fill ?? 0;
+          for (const j of [i - 1 + n, i + 1]) {
+            const b = this.agents.get(c.members[j % n]);
+            if (b && b !== a && (b.spec.fill ?? 0) === (f + 1) % 3) {
+              next.push([a, b.spec.fill, b.spec.color]);
+              break;
+            }
+          }
+        });
+      }
+      // time alone on the wall changes people too, so the room never settles on one pattern
+      for (const a of this.agents.values()) if (!a.circle && !a.leaving && this.rand() < 0.08) next.push([a, ((a.spec.fill ?? 0) + 1) % 3, a.spec.patch]);
+      for (const [a, fill, patch] of next) {
+        a.spec = { ...a.spec, fill, patch };
+        this.events.push({ type: 'spec', id: a.id, spec: a.spec });
+      }
+    }
+
     for (const a of agents) {
       if (a.leaving) {
         a.leaving -= dt;
