@@ -14,6 +14,7 @@ export function connect(hello, onMessage) {
     }
     ws.onopen = () => {
       link.online = true;
+      link.denied = false;
       delay = 1000;
       link.send({ type: 'hello', key, ...hello() });
     };
