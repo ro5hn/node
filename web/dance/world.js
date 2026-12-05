@@ -233,8 +233,8 @@ export class World {
     // circles: spin, drift, keep apart, stay inside the space
     const circles = [...this.circles.values()];
     for (const c of circles) {
-      if (c.slot === undefined && !c.big) {
-        const taken = new Set(circles.map((o) => o.slot));
+      if ((c.slot === undefined || (c.slot < 0 && Math.floor(this.t) !== Math.floor(this.t - dt))) && !c.big) {
+        const taken = new Set(circles.filter((o) => o !== c).map((o) => o.slot));
         let bd = Infinity;
         c.slot = -1;
         SLOTS.forEach(([sx, sy], i) => {
