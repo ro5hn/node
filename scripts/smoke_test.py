@@ -10,6 +10,7 @@
 #   out_dir    where frames + report are saved (default ~/node_smoke)
 # Talk / clap into the iPhone while it runs (about 6 s) so the audio check sees a level.
 import td, os, socket, struct, time
+from td import *  # bare names (op, run, absTime...) when exec'd outside the Textport
 
 S = dict(globals().get('SMOKE') or {})
 CA = op('/template/custom_content/ca')
@@ -75,10 +76,10 @@ def stage0():
         CA.par.Ndisource1 = S['source']
         CA.par.Ndisource2 = S['source']
     if S.get('sender_ip'):
-        ips = [i for i in CA.par.Ndiextraips.eval().replace(';', ',').split(',') if i.strip()]
+        ips = CA.par.Ndiextraips.eval().replace(',', ' ').replace(';', ' ').split()
         if S['sender_ip'] not in ips:
             ips.append(S['sender_ip'])
-        CA.par.Ndiextraips = ','.join(i.strip() for i in ips)
+        CA.par.Ndiextraips = ' '.join(ips)  # NDI In expects a space-separated list
     rec(None if 'RO5H_CA_CAM' in CA.par.Ndisource1.eval() else True, 'ndi source filter',
         'pool1="%s" pool2="%s" extraips="%s"%s' % (
             CA.par.Ndisource1.eval(), CA.par.Ndisource2.eval(), CA.par.Ndiextraips.eval(),
@@ -116,7 +117,7 @@ def stage1():
     rec(fps >= 20 or None, 'frame rate', '%.1f fps (project %d)' % (fps, project.cookRate))
 
     n1 = CA.op('ndi_in1')
-    srcs = list(n1.par.name.menuNames)
+    srcs = list(dict.fromkeys(n1.par.name.menuNames))
     scan = op('/node_mvp/ndi_scan')
     if scan is not None and scan.numRows > 1:
         srcs += [str(scan[i, 0]) for i in range(1, scan.numRows) if str(scan[i, 0]) not in srcs]
