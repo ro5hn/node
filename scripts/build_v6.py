@@ -506,7 +506,7 @@ def onFrameStart(frame):
         P += V * speed
         gap = GAP / 0.65 if parent().par.Model.eval() == 'pebble' else GAP   # pebble is drawn 1/0.65 wider
         touch = np.zeros(len(idx), bool)
-        for _ in range(4):
+        for _ in range(4 if speed > 0 else 0):
             d = P[:, None, :] - P[None, :, :]
             dist = np.linalg.norm(d, axis=2) + 1e-6
             nrm = d / dist[..., None]
