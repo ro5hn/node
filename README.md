@@ -123,6 +123,13 @@ Transformation engine:
 
 Rebuild + export: `exec(open('<abs path>/scripts/build_v5.py').read())`, then `exec(open('<abs path>/scripts/export_tox.py').read())`. The laptop rig sends controls to 7001 and 7002 (`osc_out` / `osc_out2`); the wall has no live control yet.
 
+## v6: single cells behind frosted glass + kiosk
+
+- `scripts/build_v6.py` replaces the v5 labyrinth with single cells. Same roles, sizes, NDI and OSC ports as v5.
+- Colours: the camera's top 5 hues. Volume sets spawn rate and cell size.
+- *Look → Model* picks one of 5 looks: ink, section, fluoro, pebble, watercolor. *Glass* and *Grain* control the frosted-glass pass (refraction, blur, haze, grain).
+- `scripts/build_kiosk.py` (run on the laptop rig) serves the god-mode page at `http://<laptop IP>:9090/` for any touchscreen or iPad browser. The page sets `/node_mvp/controls`, which `osc_out` / `osc_out2` / `osc_out3` send to pool 1 (7001), pool 2 (7002) and the wall (7003) at *Enginehost*. No auth, like OSC: LAN only.
+
 ## Known gaps / next steps
 
 - **Wall .tox.** Not exported yet. Each .tox runs its own world, so the pools don't feed the wall across files yet.
