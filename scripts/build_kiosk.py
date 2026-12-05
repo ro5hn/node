@@ -1,4 +1,4 @@
-# NODE kiosk: god-mode web page served by the laptop rig, for any touchscreen / iPad browser.
+# NODE kiosk: visitor god-mode page (/) and full operator page (/operator), served by the laptop rig.
 #   Page -> /node_mvp/controls parameters -> ctrl_params -> OSC to pool 1 (7001), pool 2 (7002), wall (7003)
 #   Open http://<laptop IP>:<Kioskport>/ on the kiosk. Same LAN, no auth (like OSC).
 #   exec(open('/Users/roshannadhani/tdmcp-bridge/build_kiosk.py').read())
@@ -49,7 +49,7 @@ if not hasattr(m.par, 'Engineport3'):
     addnum(setup, 'int', 'Engineport3', 'Engine OSC port (wall)', 7003, 1024, 65535)
 if not hasattr(m.par, 'Kioskport'):
     addnum(setup, 'int', 'Kioskport', 'Kiosk web page port', 9090, 1024, 65535)
-for n in ('osc_out3', 'kiosk_web', 'kiosk_cb', 'kiosk_html'):
+for n in ('osc_out3', 'kiosk_web', 'kiosk_cb', 'kiosk_html', 'kiosk_op_html'):
     if m.op(n) is not None:
         m.op(n).destroy()
 o3 = place(m.create(td.oscoutCHOP, 'osc_out3'), 2, -3)
@@ -58,10 +58,10 @@ P(o3, 'netaddress', expr='parent().par.Enginehost')
 P(o3, 'port', expr='parent().par.Engineport3')
 
 # ---- kiosk web page
-HTML = r'''<!doctype html>
+OPHTML = r'''<!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>NODE god mode</title>
+<title>NODE operator</title>
 <style>
 *{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:#0b0d12;color:#e8ecf3;font:15px -apple-system,Helvetica,Arial,sans-serif;touch-action:none;overflow:hidden}
@@ -131,6 +131,89 @@ poll(true);setInterval(poll,1500);
 </script></body></html>
 '''
 
+
+# ---- visitor page: species dial + 4 big faders, each mapped to safe ranges in kiosk_cb
+HTML = r'''<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>NODE god mode</title>
+<style>
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#07090d;color:#eef2f8;font:16px -apple-system,Helvetica,Arial,sans-serif;touch-action:none;overflow:hidden}
+#bg{position:fixed;inset:-10%;filter:blur(70px) saturate(1.2);opacity:.55;transition:background 2s}
+#grain{position:fixed;inset:0;opacity:.07;pointer-events:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
+.wrap{position:relative;display:grid;grid-template-columns:minmax(300px,40%) 1fr;grid-template-rows:auto 1fr auto;gap:22px;height:100%;padding:26px 32px}
+.card{background:rgba(18,22,30,.55);border:1px solid rgba(255,255,255,.08);border-radius:26px;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+header{grid-column:1/3;display:flex;align-items:center;justify-content:space-between;gap:20px}
+h1{margin:0;font-size:34px;font-weight:650;letter-spacing:.01em}
+h1 small{display:block;font-size:12px;color:#8c97aa;font-weight:500;letter-spacing:.22em;text-transform:uppercase;margin-bottom:6px}
+.live{display:flex;align-items:center;gap:18px;padding:12px 18px}
+.chips{display:flex;gap:8px}.chip{width:30px;height:30px;border-radius:50%;box-shadow:0 0 16px currentColor;transition:background 1s,color 1s}
+.meter{width:120px;height:10px;border-radius:5px;background:rgba(255,255,255,.08);overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#3be0c0,#ffd36b,#ff6b8b);transition:width .15s}
+.live span{font-size:12px;color:#8c97aa;letter-spacing:.14em;text-transform:uppercase}
+.dialbox{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px;min-height:0}
+.dialbox h2,.faders h2{margin:0 0 6px;font-size:13px;letter-spacing:.2em;text-transform:uppercase;color:#8c97aa;font-weight:600}
+svg#dial{width:100%;max-width:420px;flex:1;min-height:0}
+.seg{cursor:pointer}.seg path{fill:rgba(255,255,255,.05);stroke:rgba(255,255,255,.12);stroke-width:1.5;transition:fill .3s}
+.seg.on path{fill:url(#gon);stroke:transparent}.seg text{fill:#cdd5e2;font-size:15px;font-weight:600;text-anchor:middle;dominant-baseline:middle;pointer-events:none}
+.seg.on text{fill:#05070b}
+#name{font-size:30px;font-weight:650;margin-top:4px}
+.faders{display:flex;flex-direction:column;padding:18px 22px;min-height:0}
+.row{flex:1;display:flex;gap:18px;min-height:0}
+.fader{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:10px}
+.fader b{font-size:20px;font-weight:650}.fader em{font-style:normal;font-size:12px;color:#8c97aa;text-align:center;min-height:30px}
+.track{position:relative;flex:1;width:min(92px,100%);border-radius:46px;background:rgba(255,255,255,.06);overflow:hidden;border:1px solid rgba(255,255,255,.08)}
+.fill{position:absolute;left:0;right:0;bottom:0;border-radius:46px;background:linear-gradient(0deg,var(--a),var(--b));opacity:.9}
+.knob{position:absolute;left:10px;right:10px;height:14px;border-radius:7px;background:#fff;box-shadow:0 0 18px var(--b)}
+footer{grid-column:1/3;text-align:center;font-size:15px;color:#aab4c4;letter-spacing:.04em}
+footer b{color:#fff}
+@media (orientation:portrait){.wrap{grid-template-columns:1fr;grid-template-rows:auto 38% 1fr auto}header,footer{grid-column:1}h1{font-size:26px}}
+</style></head><body>
+<div id="bg"></div><div id="grain"></div>
+<div class="wrap">
+ <header><h1><small>Bio game of NODE</small>Shape the colony</h1>
+  <div class="live card"><span>Camera colours</span><div class="chips" id="chips"></div><span>Voice</span><div class="meter"><i id="lv"></i></div></div></header>
+ <div class="dialbox card"><h2>Species</h2><svg id="dial" viewBox="-160 -160 320 320"></svg><div id="name"></div></div>
+ <div class="faders card"><h2>Environment</h2><div class="row" id="faders"></div></div>
+ <footer><b>Talk, sing or clap</b> near the camera to grow new cells. Their colours come from what it sees.</footer>
+</div>
+<script>
+const F=[['Energy','How fast they drift','#4b7bff','#3be0c0'],['Bloom','How big they grow','#ff8f6b','#ffd36b'],
+ ['Frost','How thick the glass is','#8fa3ff','#e7ecff'],['Voice','How much your voice spawns','#ff6b8b','#ffb36b']];
+let S=null,pend={},tm=null,last=Date.now(),drag=null;
+const $=s=>document.querySelector(s),NS='http://www.w3.org/2000/svg';
+function send(n,v){last=Date.now();pend[n]=v;if(!tm)tm=setTimeout(()=>{tm=null;const q=pend;pend={};for(const k in q)fetch('/vset?name='+k+'&value='+q[k]).catch(()=>{})},60)}
+function hsl(h,s,l){return 'hsl('+Math.round(h*360)+','+s+'%,'+l+'%)'}
+function seg(i,n,lab){const a0=(i/n-.25)*2*Math.PI+.04,a1=((i+1)/n-.25)*2*Math.PI-.04,R=150,r=78,p=(a,rr)=>[rr*Math.cos(a),rr*Math.sin(a)];
+ const [x0,y0]=p(a0,R),[x1,y1]=p(a1,R),[x2,y2]=p(a1,r),[x3,y3]=p(a0,r),g=document.createElementNS(NS,'g');g.setAttribute('class','seg');
+ g.innerHTML='<path d="M'+x0+' '+y0+'A'+R+' '+R+' 0 0 1 '+x1+' '+y1+'L'+x2+' '+y2+'A'+r+' '+r+' 0 0 0 '+x3+' '+y3+'Z"/>';
+ const am=(a0+a1)/2,t=document.createElementNS(NS,'text');t.setAttribute('x',114*Math.cos(am));t.setAttribute('y',114*Math.sin(am));t.textContent=lab;g.appendChild(t);
+ g.onpointerdown=()=>{S.Model.v=i;send('Model',i);draw()};return g}
+function build(){
+ const d=$('#dial');d.innerHTML='<defs><linearGradient id="gon" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3be0c0"/><stop offset="1" stop-color="#4b7bff"/></linearGradient><radialGradient id="core"><stop offset="0" stop-color="rgba(255,255,255,.18)"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></radialGradient></defs><circle r="70" fill="url(#core)"/><circle id="dot" r="12" fill="#fff"/>';
+ S.Model.menu.forEach((l,i)=>d.appendChild(seg(i,S.Model.menu.length,l.replace(/^\d+\s*/,''))));
+ const ff=$('#faders');for(const [n,h,a,b] of F){const e=document.createElement('div');e.className='fader';e.id='f_'+n;e.style.setProperty('--a',a);e.style.setProperty('--b',b);
+  e.innerHTML='<b>'+n+'</b><div class="track"><div class="fill"></div><div class="knob"></div></div><em>'+h+'</em>';ff.appendChild(e);
+  const tr=e.querySelector('.track'),mv=ev=>{const r=tr.getBoundingClientRect();S[n]=Math.min(1,Math.max(0,1-(ev.clientY-r.top)/r.height));send(n,S[n].toFixed(3));draw()};
+  tr.onpointerdown=ev=>{tr.setPointerCapture(ev.pointerId);drag=n;mv(ev)};tr.onpointermove=ev=>{if(drag==n)mv(ev)};tr.onpointerup=tr.onpointercancel=()=>drag=null}
+ const c=$('#chips');for(let i=0;i<5;i++){const e=document.createElement('div');e.className='chip';c.appendChild(e)}}
+function draw(){
+ document.querySelectorAll('.seg').forEach((g,i)=>g.classList.toggle('on',S.Model.v==i));
+ const n=S.Model.menu.length,a=((S.Model.v+.5)/n-.25)*2*Math.PI;$('#dot').setAttribute('cx',52*Math.cos(a));$('#dot').setAttribute('cy',52*Math.sin(a));
+ $('#name').textContent=S.Model.menu[S.Model.v].replace(/^\d+\s*/,'');
+ for(const [k] of F){const e=$('#f_'+k);if(!e)continue;const t=S[k];e.querySelector('.fill').style.height=(t*100)+'%';e.querySelector('.knob').style.bottom='calc('+(t*100)+'% - 7px)'}
+ const P=S.palette||[];document.querySelectorAll('.chip').forEach((e,i)=>{const h=P[i];e.style.display=h==null?'none':'';if(h!=null){e.style.background=hsl(h,80,60);e.style.color=hsl(h,80,60)}});
+ if(P.length)$('#bg').style.background=P.map((h,i)=>'radial-gradient(circle at '+[20,80,50,15,85][i]+'% '+[25,30,80,85,75][i]+'%, '+hsl(h,75,50)+' 0, transparent 45%)').join(',');
+ $('#lv').style.width=Math.min(100,(S.level||0)*120)+'%'}
+async function poll(){try{const j=await (await fetch('/vstate')).json();const first=!S;
+  if(S){for(const k in j)if(pend[k]===undefined&&drag!==k&&!(k=='Model'&&Date.now()-last<1500))S[k]=j[k]}else S=j;
+  if(first)build();draw()}catch(e){}}
+poll();setInterval(poll,700);
+setInterval(()=>{if(Date.now()-last>60000){last=Date.now();fetch('/vreset').catch(()=>{})}},5000);
+</script></body></html>
+'''
+
 CB = r'''# Kiosk web server: GET / page, GET /state JSON, GET /set?name=&value= sets a laptop control
 import json
 SHOW = ['Model', 'Speed', 'Swirl', 'Gravity', 'Audioseed', 'Audiogain', 'Cellsize', 'Cellcount',
@@ -151,6 +234,52 @@ def _state():
             out[n] = {'v': 1 if p.eval() else 0}
         else:
             out[n] = {'v': float(p.eval()), 'min': p.normMin, 'max': p.normMax, 'int': p.style == 'Int'}
+    return out
+
+# Visitor faders: 0..1 mapped onto safe ranges of several controls
+VIS = {'Energy': [('Speed', 0.3, 1.0), ('Swirl', 0.2, 0.8), ('Gravity', 0.3, 0.8)],
+       'Bloom': [('Cellsize', 0.07, 0.16), ('Cellcount', 24, 56)],
+       'Frost': [('Glass', 0.45, 0.95), ('Grain', 0.3, 0.7)],
+       'Voice': [('Audioseed', 0.3, 1.0), ('Audiogain', 4.0, 16.0)]}
+VDEF = {'Energy': 0.6, 'Bloom': 0.5, 'Frost': 0.7, 'Voice': 0.5}
+
+def _vt():
+    return parent().fetch('kiosk_visitor', dict(VDEF), storeDefault=True)
+
+def _vset(name, value):
+    c = _ctrl()
+    if name == 'Model':
+        p = c.par.Model
+        p.menuIndex = min(max(int(float(value)), 0), len(p.menuNames) - 1)
+        return True
+    if name not in VIS:
+        return False
+    t = min(max(float(value), 0.0), 1.0)
+    vt = _vt(); vt[name] = t; parent().store('kiosk_visitor', vt)
+    for par, lo, hi in VIS[name]:
+        p = getattr(c.par, par, None)
+        if p is not None:
+            v = lo + (hi - lo) * t
+            p.val = int(round(v)) if p.style == 'Int' else v
+    for par in ('Pause', 'Showinputs'):
+        if getattr(c.par, par, None) is not None:
+            setattr(c.par, par, False)
+    return True
+
+def _vreset():
+    for k, v in VDEF.items():
+        _vset(k, v)
+
+def _vstate():
+    p = _ctrl().par.Model
+    out = {'Model': {'v': p.menuIndex, 'menu': list(p.menuLabels)}}
+    out.update(_vt())
+    ca = op('/template/custom_content/ca')
+    try:
+        out['palette'] = [round(ch.eval(), 3) for ch in ca.op('palette').chans()]
+        out['level'] = round(float(ca.op('level1')[0].eval()), 3)
+    except Exception:
+        pass
     return out
 
 def _set(name, value):
@@ -176,6 +305,20 @@ def onHTTPRequest(webServerDAT, request, response):
     if uri in ('/', '/index.html'):
         response['content-type'] = 'text/html; charset=utf-8'
         response['data'] = op('kiosk_html').text
+    elif uri == '/operator':
+        response['content-type'] = 'text/html; charset=utf-8'
+        response['data'] = op('kiosk_op_html').text
+    elif uri in ('/vstate', '/vset', '/vreset'):
+        try:
+            if uri == '/vset':
+                _vset(pars.get('name', ''), pars.get('value', '0'))
+            elif uri == '/vreset':
+                _vreset()
+            data = _vstate()
+        except Exception as e:
+            data = {'error': str(e)}
+        response['content-type'] = 'application/json'
+        response['data'] = json.dumps(data)
     elif uri == '/state':
         response['content-type'] = 'application/json'
         response['data'] = json.dumps(_state())
@@ -207,6 +350,7 @@ def onServerStop(webServerDAT):
 '''
 
 h = place(m.create(td.textDAT, 'kiosk_html'), 4, -1); h.text = HTML
+ho = place(m.create(td.textDAT, 'kiosk_op_html'), 4, -3); ho.text = OPHTML
 cb = place(m.create(td.textDAT, 'kiosk_cb'), 4, -2); cb.text = CB
 ws = place(m.create(td.webserverDAT, 'kiosk_web'), 5, -1)
 P(ws, 'callbacks', cb.path)
@@ -220,5 +364,5 @@ except Exception:
     lip = '<laptop IP>'
 finally:
     s.close()
-print('[kiosk] open http://%s:%d/ on the kiosk; wall OSC -> %s:%d' % (lip, int(m.par.Kioskport.eval()),
+print('[kiosk] open http://%s:%d/ on the kiosk (operator: /operator); wall OSC -> %s:%d' % (lip, int(m.par.Kioskport.eval()),
       m.par.Enginehost.eval(), int(m.par.Engineport3.eval())))
