@@ -121,6 +121,13 @@ export function createDanceHub({ wss, keyOk }) {
     if (m.type === 'join') {
       const token = typeof m.token === 'string' && /^[\w-]{8,64}$/.test(m.token) ? m.token : null;
       if (!token) return;
+      if (ws.token && ws.token !== token) {
+        const prev = tokens.get(ws.token);
+        if (prev?.ws === ws) {
+          world.leave(prev.id);
+          tokens.delete(ws.token);
+        }
+      }
       const old = tokens.get(token);
       if (old && world.agents.has(old.id) && !world.agents.get(old.id).leaving) {
         Object.assign(old, { ws, goneAt: 0 });
