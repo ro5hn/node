@@ -170,10 +170,10 @@ h1{font:300 54px/1 var(--serif);margin:34px 0 8px;letter-spacing:-.01em}
 .s .top{display:flex;justify-content:space-between;align-items:baseline}
 .s b{font-weight:500;font-size:17px}.s .v{font:300 30px var(--sans);letter-spacing:-.02em}
 .s em{font-style:normal;font-size:12px;color:var(--mute)}
-.tr{position:relative;height:34px;cursor:pointer}
-.tr:before{content:"";position:absolute;left:0;right:0;top:16px;height:2px;background:#e3e2df;border-radius:1px}
-.tr .f{position:absolute;left:0;top:16px;height:2px;background:var(--ink);border-radius:1px}
-.tr .k{position:absolute;top:7px;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:var(--lime);box-shadow:0 0 0 6px rgba(212,239,58,.28)}
+.tr{position:relative;height:44px;cursor:pointer}
+.tr:before{content:"";position:absolute;left:0;right:0;top:21px;height:2px;background:#e3e2df;border-radius:1px}
+.tr .f{position:absolute;left:0;top:21px;height:2px;background:var(--ink);border-radius:1px}
+.tr .k{position:absolute;top:12px;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:var(--lime);box-shadow:0 0 0 6px rgba(212,239,58,.28)}
 footer{grid-area:ft;background:rgba(255,255,255,.85);border:1px solid var(--line);border-radius:16px;padding:14px 20px;font-size:14px;color:var(--mute)}
 footer b{color:var(--ink);font-weight:500}
 @media (orientation:portrait){.wrap{grid-template-columns:1fr 1.2fr;grid-template-rows:auto 1fr auto;grid-template-areas:'side prev' 'sl sl' 'ft ft'}
@@ -199,8 +199,8 @@ function build(){
   b.onpointerdown=()=>{S.Model.v=i;send('Model',i);draw()};md.appendChild(b)});
  const sl=$('#sl');for(const [n,h] of F){const e=document.createElement('div');e.className='s';e.id='s_'+n;
   e.innerHTML='<div class="top"><b>'+n+'</b><span class="v"></span></div><div class="tr"><div class="f"></div><div class="k"></div></div><em>'+h+'</em>';sl.appendChild(e);
-  const mv=ev=>{const r=e.querySelector('.tr').getBoundingClientRect();S[n]=Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width));send(n,S[n].toFixed(3));draw()};
-  e.onpointerdown=ev=>{e.setPointerCapture(ev.pointerId);drag=n;mv(ev)};e.onpointermove=ev=>{if(drag==n)mv(ev)};e.onpointerup=e.onpointercancel=()=>drag=null}}
+  const tr=e.querySelector('.tr'),mv=ev=>{const r=tr.getBoundingClientRect();S[n]=Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width));send(n,S[n].toFixed(3));draw()};
+  tr.onpointerdown=ev=>{tr.setPointerCapture(ev.pointerId);drag=n;mv(ev)};tr.onpointermove=ev=>{if(drag==n)mv(ev)};tr.onpointerup=tr.onpointercancel=()=>drag=null}}
 function draw(){
  document.querySelectorAll('.modes button').forEach((b,i)=>b.classList.toggle('on',S.Model.v==i));$('#name').textContent=nm(S.Model.v);
  for(const [k] of F){const e=$('#s_'+k);const t=S[k];e.querySelector('.f').style.width=(t*100)+'%';e.querySelector('.k').style.left=(t*100)+'%';e.querySelector('.v').textContent=Math.round(t*100)}
