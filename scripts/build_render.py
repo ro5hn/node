@@ -175,7 +175,13 @@ def onFrameEnd(frame):
             want = (int(top.par.resolutionw.eval()), int(top.par.resolutionh.eval()))
             if (top.width, top.height) != want:
                 print('[render] WARNING %s renders at %dx%d, not %dx%d (license limit?)' % (name, top.width, top.height, want[0], want[1]))
-        _save(top, os.path.join(s['folder'], name, '%s_%05d.jpg' % (name, i)), s['quality'])
+        path = os.path.join(s['folder'], name, '%s_%05d.jpg' % (name, i))
+        try:
+            _save(top, path, s['quality'])
+        except Exception as e:
+            s['frame'] -= 1
+            stop('FAILED writing %s (%s)' % (path, e))
+            return
     s['checked'] = True
     _set_state(s)
     if i % 100 == 0:
