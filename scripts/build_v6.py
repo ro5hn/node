@@ -504,12 +504,13 @@ def onFrameStart(frame):
         sp = np.linalg.norm(V, axis=1, keepdims=True) + 1e-9
         V *= np.minimum(1.0, 0.001 / sp)
         P += V * speed
+        gap = GAP / 0.65 if parent().par.Model.eval() == 'pebble' else GAP   # pebble is drawn 1/0.65 wider
         touch = np.zeros(len(idx), bool)
         for _ in range(4):
             d = P[:, None, :] - P[None, :, :]
             dist = np.linalg.norm(d, axis=2) + 1e-6
             nrm = d / dist[..., None]
-            ov = np.clip((R[:, None] + R[None, :]) * GAP - dist, 0, None)
+            ov = np.clip((R[:, None] + R[None, :]) * gap - dist, 0, None)
             np.fill_diagonal(ov, 0)
             hit = ov > 0
             if not hit.any():
@@ -519,13 +520,13 @@ def onFrameStart(frame):
             rv = ((V[:, None, :] - V[None, :, :]) * nrm).sum(2)
             imp = np.where(hit & (rv < 0), -rv * (1.0 + BOUNCE) * 0.5, 0.0)
             V += (nrm * imp[..., None]).sum(1)
-        lo = R * GAP; hi = asp - R * GAP
+        lo = R * gap; hi = asp - R * gap
         V[:, 0] = np.where(P[:, 0] < lo, np.abs(V[:, 0]) * BOUNCE, np.where(P[:, 0] > hi, -np.abs(V[:, 0]) * BOUNCE, V[:, 0]))
         P[:, 0] = np.clip(P[:, 0], lo, np.maximum(lo, hi))
         if wall:
             dying[idx[P[:, 1] - R > 1.0]] = True
         else:
-            hi = 1.0 - R * GAP
+            hi = 1.0 - R * gap
             V[:, 1] = np.where(P[:, 1] < lo, np.abs(V[:, 1]) * BOUNCE, np.where(P[:, 1] > hi, -np.abs(V[:, 1]) * BOUNCE, V[:, 1]))
             P[:, 1] = np.clip(P[:, 1], lo, np.maximum(lo, hi))
         R = np.where(touch, R * (1.0 - 0.002 * speed), R + (tgt[idx] - R) * 0.01 * speed)
