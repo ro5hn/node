@@ -119,7 +119,11 @@ def start():
     fps = int(rp.Fps.eval())
     folder = os.path.expanduser(rp.Folder.eval())
     for name in SURFACES:
-        os.makedirs(os.path.join(folder, name), exist_ok=True)
+        d = os.path.join(folder, name)
+        os.makedirs(d, exist_ok=True)
+        for f in os.listdir(d):
+            if f.startswith(name + '_') and f.endswith('.jpg'):
+                os.remove(os.path.join(d, f))
     s = {
         'folder': folder, 'fps': fps,
         'warmup': int(rp.Warmup.eval() * fps), 'frames': int(rp.Duration.eval() * fps),
