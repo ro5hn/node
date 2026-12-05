@@ -164,6 +164,7 @@ def onFrameEnd(frame):
     s['frame'] += 1
     _set_state(s)
     if i < 0:
+        op('world').cook(force=True)   # keep the sim stepping even if nothing else pulls it
         return
     if i >= s['frames']:
         stop('done')
