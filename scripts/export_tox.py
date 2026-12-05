@@ -1,13 +1,13 @@
 # Export the three NODE .tox files from the live /template (build with build_v5.py first).
 # Run inside TD (Textport) or through the tdmcp bridge:
-#   EXPORT = {'out_dir': '~/Downloads', 'camera': 'iPhone'}   # optional
+#   EXPORT = {'out_dir': '~/Downloads', 'camera': 'iPad'}   # optional
 #   exec(open('/path/to/export_tox.py').read())
 import td, os
 from td import *
 
 E = dict(globals().get('EXPORT') or {})
 OUT_DIR = os.path.expanduser(E.get('out_dir', '~/Downloads'))
-CAM = E.get('camera', 'iPhone')
+CAM = E.get('camera', 'iPad')
 #        role     OSC   width height  NDI source 1   NDI source 2
 ROLES = [('pool1', 7001, 1600, 1600, CAM,          ''),
          ('pool2', 7002, 1600, 1600, CAM,          ''),

@@ -1,5 +1,5 @@
 # NODE hackathon v6 - single cells behind frosted glass, one .tox per surface.
-#   Role pool1 / pool2 : 1600x1600, iPhone NDI (video + audio), publishes NDI NODE_POOL1/2
+#   Role pool1 / pool2 : 1600x1600, iPad NDI (video + audio), publishes NDI NODE_POOL1/2
 #   Role wall          : 8640x2160, cells rise from the bottom in each pool stream's colours
 # Engine: camera -> 36-bin hue histogram (sat * value weighted) -> top-5 hues (palette CHOP)
 #         each cell gets 3 palette hues; volume -> spawn rate and cell size
@@ -628,7 +628,7 @@ ca.color = (0.15, 0.45, 0.35)
 ip = ca.appendCustomPage('Setup')
 addmenu(ip, 'Role', 'Role', ['pool1', 'pool2', 'wall'], ['LED pool 1', 'LED pool 2', 'Projector wall'],
         keep.get('Role') if keep.get('Role') in ('pool1', 'pool2', 'wall') else 'pool1')
-addstr(ip, 'Ndisource1', 'NDI source 1 contains (pool: camera, wall: pool 1)', keep.get('Ndisource1', 'iPhone'))
+addstr(ip, 'Ndisource1', 'NDI source 1 contains (pool: camera, wall: pool 1)', keep.get('Ndisource1', 'iPad'))
 addstr(ip, 'Ndisource2', 'NDI source 2 contains (wall: pool 2)', keep.get('Ndisource2', 'NODE_POOL2'))
 addstr(ip, 'Ndiextraips', 'NDI extra IPs (sender IPs)', keep.get('Ndiextraips', ''))
 addnum(ip, 'int', 'Oscport', 'OSC in port', int(keep.get('Oscport', 7001)), 1024, 65535)
