@@ -1,0 +1,4 @@
+Backup/
+*.toe.bak
+.DS_Store
+CrashAutoSave*
