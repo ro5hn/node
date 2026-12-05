@@ -63,7 +63,12 @@ const link = connect(() => ({ role: 'phone' }), (m) => {
     }
     me = m;
     renderMe();
-  } else if (m.type === 'full') $('net').textContent = 'The dance floor is full right now. Try again in a minute.';
+  } else if (m.type === 'full') {
+    joined = false;
+    store.set('dance.joined', false);
+    show(false);
+    $('net').textContent = 'The dance floor is full right now. Try again in a minute.';
+  }
 }, '/dance');
 
 function send(fresh) {
