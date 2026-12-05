@@ -146,6 +146,7 @@ export class Sim {
     const dst = () => this.targets[1 - this.cur];
     const gain = P.Audiogain;
     const touches = this.touches.splice(0, 8);
+    if (P.Pause > 0.5) return;
     this._pass(this.prog.inject, dst(), (loc) => {
       this._bind(loc, 'uWorld', 0, src().tex);
       this._bindCams(loc);
@@ -159,13 +160,12 @@ export class Sim {
     });
     this.cur = 1 - this.cur;
     this.stepAcc = Math.min(this.stepAcc + dt * 60 * STEPS_PER_60HZ_FRAME, 3 * STEPS_PER_60HZ_FRAME);
-    const paused = P.Pause > 0.5;
     while (this.stepAcc >= 1) {
       this.stepAcc -= 1;
       this._pass(this.prog.step, dst(), (loc) => {
         this._bind(loc, 'uWorld', 0, src().tex);
-        gl.uniform4f(loc.uRD, P.Feed, P.Kill, paused ? 0 : P.Speed, P.Mutation);
-        gl.uniform4f(loc.uFlow, paused ? 0 : P.Gravity, P.Swirl, P.Viscosity, this.time);
+        gl.uniform4f(loc.uRD, P.Feed, P.Kill, P.Speed, P.Mutation);
+        gl.uniform4f(loc.uFlow, P.Gravity, P.Swirl, P.Viscosity, this.time);
         gl.uniform1f(loc.uBridge, P.Bridge);
       });
       this.cur = 1 - this.cur;
