@@ -1,0 +1,728 @@
+# NODE hackathon v6 - single cells behind frosted glass, one .tox per surface.
+#   Role pool1 / pool2 : 1600x1600, iPhone NDI (video + audio), publishes NDI NODE_POOL1/2
+#   Role wall          : 8640x2160, cells rise from the bottom in each pool stream's colours
+# Engine: camera -> 36-bin hue histogram (sat * value weighted) -> top-5 hues (palette CHOP)
+#         each cell gets 3 palette hues; volume -> spawn rate and cell size
+# Models (Look > Model): ink, section, fluoro, pebble, watercolor. Then a frosted-glass pass
+#   (micro-normal refraction, blur, milky haze, grain) puts the cells "behind" glass.
+#   exec(open('/Users/roshannadhani/tdmcp-bridge/build_v6.py').read())
+import td
+from td import *
+
+WARN = []
+def P(o, name, val=None, expr=None):
+    p = getattr(o.par, name, None)
+    if p is None:
+        WARN.append('%s: no par "%s"' % (o.path, name))
+        return None
+    try:
+        if expr is not None:
+            p.expr = expr
+            p.mode = type(p.mode).EXPRESSION
+        else:
+            p.mode = type(p.mode).CONSTANT
+            p.val = val
+    except Exception as e:
+        WARN.append('%s.%s: %s' % (o.path, name, e))
+    return p
+
+def M(o, name, keys):
+    p = getattr(o.par, name, None)
+    if p is None:
+        WARN.append('%s: no menu par "%s"' % (o.path, name))
+        return
+    for k in keys:
+        for mn in p.menuNames:
+            if k == mn or k in mn.lower():
+                p.val = mn
+                return
+    WARN.append('%s.%s: none of %s in %s' % (o.path, name, keys, list(p.menuNames)))
+
+def wire(dst, *srcs):
+    for i, s in enumerate(srcs):
+        try:
+            dst.inputConnectors[i].connect(s)
+        except Exception as e:
+            WARN.append('wire %s -> %s[%d]: %s' % (s.path, dst.path, i, e))
+
+def uniforms(g, specs):
+    g.seq.vec.numBlocks = len(specs)
+    for i, (uname, vals) in enumerate(specs):
+        P(g, 'vec%dname' % i, uname)
+        for comp in 'xyzw':
+            P(g, 'vec%dvalue%s' % (i, comp), 0.0)
+        for comp, v in zip('xyzw', vals):
+            if isinstance(v, str):
+                P(g, 'vec%dvalue%s' % (i, comp), expr=v)
+            else:
+                P(g, 'vec%dvalue%s' % (i, comp), v)
+
+def res(o, w, h):
+    M(o, 'outputresolution', ['custom'])
+    for name, v in (('resolutionw', w), ('resolutionh', h)):
+        if isinstance(v, str):
+            P(o, name, expr=v)
+        else:
+            P(o, name, v)
+
+def place(o, x, y):
+    o.nodeX, o.nodeY = x * 200, -y * 160
+    return o
+
+def addnum(page, kind, name, label, val, lo, hi):
+    p = (page.appendInt if kind == 'int' else page.appendFloat)(name, label=label)[0]
+    p.normMin, p.normMax, p.default, p.val = lo, hi, val, val
+    return p
+
+def addtog(page, name, label, val):
+    p = page.appendToggle(name, label=label)[0]
+    p.default, p.val = val, val
+    return p
+
+def addstr(page, name, label, val):
+    p = page.appendStr(name, label=label)[0]
+    p.default, p.val = val, val
+    return p
+
+def addmenu(page, name, label, names, labels, val):
+    p = page.appendMenu(name, label=label)[0]
+    p.menuNames, p.menuLabels = names, labels
+    p.default, p.val = val, val
+    return p
+
+# God-mode + input controls, shared by the laptop panel and the .tox (same names = OSC addresses)
+def add_controls(comp):
+    g = comp.appendCustomPage('God mode')
+    addnum(g, 'float', 'Feed', 'Nutrients (feed)', 0.0545, 0.01, 0.1)
+    addnum(g, 'float', 'Kill', 'Decay (kill)', 0.062, 0.045, 0.07)
+    addnum(g, 'float', 'Mutation', 'Mutation', 0.4, 0, 1)
+    addnum(g, 'float', 'Viscosity', 'Viscosity', 0.2, 0, 1)
+    addnum(g, 'float', 'Gravity', 'Gravity (pools -> wall)', 0.5, 0, 1)
+    addnum(g, 'float', 'Swirl', 'Swirl', 0.5, 0, 1)
+    addnum(g, 'float', 'Bridge', 'Bridge pool 1 -> pool 2', 0.0, 0, 1)
+    addnum(g, 'float', 'Speed', 'Speed', 1.0, 0, 1)
+    addnum(g, 'float', 'Hue', 'Hue shift', 0.0, 0, 1)
+    addtog(g, 'Pause', 'Pause', False)
+    g.appendPulse('Reset', label='Reset world')
+    i = comp.appendCustomPage('Inputs')
+    addnum(i, 'float', 'Audiogain', 'Audio gain', 8.0, 0, 40)
+    addnum(i, 'float', 'Audioseed', 'Audio -> nutrients', 0.6, 0, 1)
+    addtog(i, 'Camseed', 'Camera -> new growth', True)
+    addnum(i, 'float', 'Camthresh', 'Camera threshold', 0.6, 0, 1)
+    addtog(i, 'Showinputs', 'Show input square', True)
+    addnum(i, 'float', 'Volume', 'Drone volume', 0.3, 0, 1)
+
+
+HELPERS = r'''
+float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+vec2 hash22(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
+float vnoise(vec2 p){
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+               mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+// Contain-fit the camera into an area (never stretched or cropped).
+// q = 0..1 position in the area. Returns (camera u, camera v, inside flag).
+vec3 fitCam(vec2 q, vec2 areaRes, vec2 camRes, float mirror){
+    float s = min(areaRes.x / camRes.x, areaRes.y / camRes.y);
+    vec2 size = camRes * s / areaRes;
+    vec2 c = (q - 0.5) / size + 0.5;
+    float inside = step(0.0, c.x) * step(c.x, 1.0) * step(0.0, c.y) * step(c.y, 1.0);
+    if (mirror > 0.5) c.x = 1.0 - c.x;
+    return vec3(c, inside);
+}
+'''
+# ---------------------------------------------------------------- GLSL
+HIST = r'''// 36-bin hue histogram of the (small) camera image, weighted by saturation * value
+out vec4 fragColor;
+vec3 rgb2hsv(vec3 c){
+    vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+    vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+    vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+    float d = q.x - min(q.w, q.y);
+    return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+void main(){
+    float bin = floor(gl_FragCoord.x);
+    ivec2 sz = textureSize(sTD2DInputs[0], 0);
+    float acc = 0.0;
+    for (int y = 0; y < sz.y; y++)
+        for (int x = 0; x < sz.x; x++) {
+            vec3 hsv = rgb2hsv(texelFetch(sTD2DInputs[0], ivec2(x, y), 0).rgb);
+            float w = hsv.y * hsv.z * step(0.2, hsv.y) * step(0.12, hsv.z);
+            float d = abs(fract(hsv.x - (bin + 0.5) / 36.0 + 0.5) - 0.5) * 36.0;
+            acc += w * max(0.0, 1.0 - d / 1.5);
+        }
+    fragColor = vec4(acc / float(sz.x * sz.y), 0.0, 0.0, 1.0);
+}
+'''
+
+PAL_GLSL = r'''
+float hmix(float a, float b, float t){ float d = fract(b - a + 0.5) - 0.5; return fract(a + d * t); }
+float palHue(float B, vec3 H){ return B < 0.5 ? hmix(H.x, H.y, B * 2.0) : hmix(H.y, H.z, B * 2.0 - 1.0); }
+float hueDist(float a, float b){ return abs(fract(a - b + 0.5) - 0.5); }
+vec3 hsv2rgb(vec3 c){ vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0); return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y); }
+vec3 rgb2hsv2(vec3 c){
+    vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+    vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+    vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+    float d = q.x - min(q.w, q.y);
+    return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+'''
+
+
+NDI_PICK = r'''# Keeps ndi_in1 / ndi_in2 on the sources named in Ndisource1 / Ndisource2
+def _pick(n, want):
+    want = want.lower()
+    if not want:
+        return
+    cur = str(n.par.name.eval())
+    if want in cur.lower() and n.width > 160:
+        return
+    for mn in n.par.name.menuNames:
+        if want in mn.lower():
+            if cur != mn:
+                n.par.name = mn
+            return
+
+def onFrameStart(frame):
+    if frame % 30:
+        return
+    _pick(op('ndi_in1'), parent().par.Ndisource1.eval())
+    _pick(op('ndi_in2'), parent().par.Ndisource2.eval())
+    return
+'''
+
+OSC_RAW = r'''# OSC from the laptop / control panel: address = control name, value = real value
+def onValueChange(channel, sampleIndex, val, prev):
+    name = channel.name.split('/')[-1]
+    if not name:
+        return
+    key = name[:1].upper() + name[1:].lower()
+    p = getattr(parent().par, key, None)
+    if p is None or key in ('Role', 'Ndisource1', 'Ndisource2', 'Oscport'):
+        return
+    if p.isPulse:
+        if val > 0.5:
+            p.pulse()
+    elif p.isMenu:
+        p.menuIndex = int(val)
+    elif p.isToggle:
+        p.val = val > 0.5
+    else:
+        p.val = val
+    return
+'''
+
+CELLS_GLSL = r'''// Cells. Data texture in1: texel 2i = (x, y, radius, alpha), 2i+1 = (hue1, hue2, hue3, seed)
+uniform vec4 uA;   // model (0-4), aspect, time, cell slots
+out vec4 fragColor;
+''' + HELPERS + PAL_GLSL + r'''
+vec2 vor(vec2 p){
+    vec2 i = floor(p), f = fract(p);
+    float f1 = 8.0, f2 = 8.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) {
+            vec2 g = vec2(x, y);
+            float d = length(g + hash22(i + g) - f);
+            if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) f2 = d;
+        }
+    return vec2(f1, f2);
+}
+vec3 hc(float h, float s, float v){ return hsv2rgb(vec3(fract(h), s, v)); }
+
+vec3 background(int m, vec2 q){
+    if (m == 0) {   // ink: cream paper with contour line-work
+        float f = vnoise(q * 3.0) + 0.5 * vnoise(q * 7.0);
+        float g = abs(fract(f * 22.0) - 0.5);
+        return mix(vec3(0.93, 0.90, 0.82), vec3(0.15, 0.13, 0.12), 0.55 * smoothstep(0.09, 0.03, g));
+    }
+    if (m == 1) {   // section: grey slide with a dark vein network
+        vec2 v = vor(q * 4.0);
+        vec3 c = mix(vec3(0.86, 0.87, 0.89), vec3(0.70, 0.75, 0.84), smoothstep(0.2, 0.6, v.x) * 0.5);
+        return mix(c, vec3(0.08), smoothstep(0.05, 0.0, v.y - v.x));
+    }
+    if (m == 2) return vec3(0.01, 0.01, 0.02);
+    if (m == 3) return vec3(0.95, 0.92, 0.85);
+    return vec3(0.98, 0.97, 0.95) - 0.03 * vnoise(q * 60.0);
+}
+
+// p = local position / radius, d = wobbled distance (1 = membrane), aa = antialias width
+vec4 cell(int m, vec2 p, float d, float ang, vec3 H, float sd, float aa){
+    vec3 ink = vec3(0.08, 0.07, 0.07);
+    float inside = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, d);
+    if (m == 0) {   // ink: dotted body, hatched ring, dark speckled core, ink outlines
+        vec2 vp = vor(p * 9.0 + sd * 10.0);
+        float dots = smoothstep(0.34, 0.26, vp.x);
+        vec3 body = hc(H.x, 0.75, 0.92);
+        vec3 c = mix(body * 0.7, mix(body, vec3(1.0), 0.4), dots);
+        if (d < 0.55) c = hc(H.y, 0.8, 0.8) * (0.8 + 0.2 * sin(ang * 90.0));
+        if (d < 0.36) c = mix(hc(H.z, 0.6, 0.22), hc(H.y, 0.7, 0.7), dots * 0.6);
+        float ol = max(smoothstep(2.0 * aa, 0.0, abs(d - 1.0)),
+                   max(smoothstep(1.5 * aa, 0.0, abs(d - 0.55)), smoothstep(3.0 * aa, 0.0, abs(d - 0.36))));
+        return vec4(mix(c, ink, ol), max(inside, smoothstep(2.0 * aa, 0.0, abs(d - 1.0))));
+    }
+    if (m == 1) {   // section: honeycomb, thick banded border, dense core
+        vec2 vp = vor(p * (6.0 + 6.0 * (1.0 - d)) + sd * 7.0);
+        float wall = smoothstep(0.09, 0.03, vp.y - vp.x);
+        vec3 c = mix(mix(vec3(0.97), hc(H.x, 0.25, 1.0), 0.5), hc(H.x, 0.8, 0.7), wall);
+        if (d > 0.84) c = hc(H.y, 0.85, 0.85) * (0.85 + 0.15 * sin(ang * 140.0));
+        if (d < 0.38) c = mix(hc(H.z, 0.5, 0.95), hc(H.z, 0.85, 0.45), wall);
+        return vec4(mix(c, ink, smoothstep(1.5 * aa, 0.0, abs(d - 1.0)) * 0.8), inside);
+    }
+    if (m == 2) {   // fluoro: glowing honeycomb, hot rim, dark core, halo
+        vec2 vp = vor(p * 8.0 + sd * 5.0);
+        float wall = smoothstep(0.1, 0.02, vp.y - vp.x);
+        vec3 c = mix(hc(H.x, 0.8, 0.12), hc(H.x, 0.75, 1.0), wall);
+        float rim = smoothstep(0.78, 0.9, d);
+        c = mix(c, hc(H.y, 0.9, 1.0) * (0.7 + 0.5 * vnoise(p * 30.0)), rim);
+        if (d < 0.45) c = mix(hc(H.y, 0.7, 0.15), hc(H.y, 0.85, 0.9), step(0.8, hash12(floor(p * 40.0))) * 0.8);
+        float halo = d > 1.0 ? exp(-(d - 1.0) * 10.0) * 0.6 : 0.0;
+        return vec4(d > 1.0 ? hc(H.y, 0.9, 1.0) : c, max(inside, halo));
+    }
+    if (m == 3) {   // pebble: soft gradient, inner colour blob, dark smudge, thin outline
+        vec2 o = (hash22(vec2(sd * 91.0, 3.0)) - 0.5) * 0.7;
+        float blob = smoothstep(0.75, 0.0, length(p - o));
+        vec3 c = mix(hc(H.x, 0.75, 0.95), hc(H.y, 0.8, 0.85), blob);
+        vec2 dir = normalize(hash22(vec2(sd * 13.0, 9.0)) - 0.5);
+        float sm = smoothstep(0.1, 1.0, dot(normalize(p + 1e-4), dir)) * smoothstep(0.2, 1.0, d);
+        c = mix(c, vec3(0.06), sm * 0.85);
+        float ol = smoothstep(1.5 * aa, 0.0, abs(d - 1.0));
+        float haloS = d > 1.0 ? sm * exp(-(d - 1.0) * 6.0) * 0.6 : 0.0;
+        return vec4(d > 1.0 ? vec3(0.06) : mix(c, ink, ol), max(max(inside, ol), haloS));
+    }
+    // watercolor: feathered bloom, darker edge, soft centre, small dark dot
+    float dd = d + 0.14 * (vnoise(p * 6.0 + sd * 20.0) - 0.5);
+    vec3 c = mix(hc(H.y, 0.6, 1.0), hc(H.x, 0.75, 0.95), smoothstep(0.15, 0.7, dd));
+    c = mix(c, hc(H.z, 0.9, 0.45), smoothstep(0.14, 0.06, dd));
+    c *= 1.0 - 0.3 * smoothstep(0.75, 1.0, dd);
+    float a = (1.0 - smoothstep(0.88, 1.0, dd)) * (0.7 + 0.3 * vnoise(p * 14.0 + sd));
+    return vec4(c, a);
+}
+
+void main(){
+    int m = int(uA.x + 0.5);
+    float asp = uA.y;
+    vec2 q = vec2(vUV.s * asp, vUV.t);
+    vec3 col = background(m, q);
+    float px = 1.0 / uTDOutputInfo.res.w;
+    int n = int(uA.w);
+    for (int i = 0; i < n; i++) {
+        vec4 a = texelFetch(sTD2DInputs[0], ivec2(2 * i, 0), 0);
+        if (a.w <= 0.001 || a.z <= 0.0) continue;
+        vec2 dv = q - a.xy;
+        if (dot(dv, dv) > a.z * a.z * 2.0) continue;
+        vec4 h = texelFetch(sTD2DInputs[0], ivec2(2 * i + 1, 0), 0);
+        vec2 p = dv / a.z;
+        if (m == 3) p = vec2(p.x * 0.65, p.y * 1.1);
+        float ang = atan(p.y, p.x);
+        float wob = 1.0 + (m == 3 ? 0.03 : 0.06) * sin(3.0 * ang + h.w * 6.28) + 0.04 * sin(5.0 * ang + h.w * 17.0 + uA.z * 0.4);
+        float d = length(p) / wob;
+        vec4 c = cell(m, p, d, ang, h.xyz, h.w, 1.5 * px / a.z);
+        float al = c.a * a.w;
+        if (m == 4) col = mix(col, col * c.rgb, al);
+        else if (m == 2) col = col * (1.0 - al * 0.5) + c.rgb * al;
+        else col = mix(col, c.rgb, al);
+    }
+    fragColor = TDOutputSwizzle(vec4(col, 1.0));
+}
+'''
+
+GLASS = r'''// Frosted glass: in0 = cells, in1 = blurred cells, in2 = input 1 (proof thumbnail)
+uniform vec4 uG;   // glass, grain, time, model
+uniform vec4 uS;   // aspect, show inputs, mirror
+out vec4 fragColor;
+''' + HELPERS + r'''
+void main(){
+    vec2 uv = vUV.st;
+    float asp = uS.x;
+    vec2 q = vec2(uv.x * asp, uv.y);
+    float g = uG.x;
+    vec2 n = vec2(vnoise(q * 9.0 + 3.1), vnoise(q * 9.0 + 7.7)) - 0.5;
+    n += 0.5 * (vec2(vnoise(q * 40.0), vnoise(q * 40.0 + 5.0)) - 0.5);
+    vec2 off = n * 0.025 * g * vec2(1.0 / asp, 1.0);
+    vec3 sharp = texture(sTD2DInputs[0], uv + off * 0.4).rgb;
+    vec3 soft = texture(sTD2DInputs[1], uv + off).rgb;
+    vec3 c = mix(sharp, soft, clamp(g * 1.1, 0.0, 1.0));
+    float lum = dot(c, vec3(0.299, 0.587, 0.114));
+    vec3 haze = vec3(mix(0.55, 0.92, uv.y)) * (uG.w > 1.5 && uG.w < 2.5 ? 0.22 : 1.0);
+    c = mix(c, mix(vec3(lum), c, 0.75), 0.4 * g);
+    c = mix(c, haze, 0.22 * g);
+    c += (hash12(gl_FragCoord.xy + fract(uG.z * 7.0) * 1000.0) - 0.5) * uG.y * 0.14;
+    if (uS.y > 0.5) {
+        vec2 res = uTDOutputInfo.res.zw;
+        float Q = res.y * 0.18;
+        vec2 t = (gl_FragCoord.xy - vec2(20.0, res.y - Q - 20.0)) / vec2(Q * 1.8, Q);
+        if (t.x >= 0.0 && t.y >= 0.0 && t.x <= 1.0 && t.y <= 1.0) {
+            vec3 cm = fitCam(t, vec2(Q * 1.8, Q), uTD2DInfos[2].res.zw, uS.z);
+            c = cm.z > 0.5 ? texture(sTD2DInputs[2], cm.xy).rgb : vec3(0.05);
+        }
+    }
+    fragColor = TDOutputSwizzle(vec4(c, 1.0));
+}
+'''
+
+# ---------------------------------------------------------------- python DATs
+PALETTE = r'''# Top-5 hues of the camera (pool) or 2 + 2 from each pool stream (wall) -> palette CHOP, smoothed
+DEFAULT = (0.58, 0.02, 0.12, 0.80, 0.45)
+
+def peaks(top, k=5, sep=3):
+    try:
+        a = [float(v) for v in top.numpyArray()[0, :, 0]]
+    except Exception:
+        return []
+    n = len(a)
+    if n == 0 or max(a) < 0.002:
+        return []
+    sm = [0.25 * a[(i - 1) % n] + 0.5 * a[i] + 0.25 * a[(i + 1) % n] for i in range(n)]
+    top_v = max(a)
+    out = []
+    for _ in range(k):
+        i = max(range(n), key=lambda j: sm[j])
+        if sm[i] <= 0.08 * top_v:
+            break
+        out.append((i + 0.5) / n)
+        for d in range(-sep, sep + 1):
+            sm[(i + d) % n] = -1.0
+    return out
+
+def hmix(a, b, t):
+    d = (b - a + 0.5) % 1.0 - 0.5
+    return (a + d * t) % 1.0
+
+def fill(p, k, default):
+    if not p:
+        return list(default[:k])
+    base = p[0]
+    extra = [(base + 0.08) % 1.0, (base - 0.08) % 1.0, (base + 0.5) % 1.0, (base + 0.42) % 1.0]
+    return (list(p) + extra)[:k]
+
+def onFrameStart(frame):
+    if frame % 6:
+        return
+    has1 = op('cam1').par.index.eval() == 1
+    has2 = op('cam2').par.index.eval() == 1
+    if parent().par.Role.eval() == 'wall':
+        p1 = fill(peaks(op('hist1'), 2) if has1 else [], 2, (DEFAULT[1], DEFAULT[2]))
+        p2 = fill(peaks(op('hist2'), 2) if has2 else [], 2, (DEFAULT[0], DEFAULT[3]))
+        if abs((p2[0] - p1[0] + 0.5) % 1.0 - 0.5) < 0.12:   # same colour in both pools -> complementary
+            p2 = [(h + 0.45) % 1.0 for h in p2]
+        tgt = [p1[0], p1[1], p2[0], p2[1], hmix(p1[0], p2[0], 0.5)]
+    else:
+        tgt = fill(peaks(op('hist1')) if has1 else [], 5, DEFAULT)
+    pal = op('palette')
+    for i, t in enumerate(tgt):
+        p = getattr(pal.par, 'const%dvalue' % i)
+        p.val = hmix(p.eval(), t, 0.15)
+    return
+'''
+
+CELLS_PY = r'''# Cell life: volume -> spawn rate and size; cells grow, drift, pack, fade. TEX feeds the cells Script TOP.
+import numpy as np
+N = 96
+rng = np.random.default_rng()
+pos = np.zeros((N, 2), 'f4'); vel = np.zeros((N, 2), 'f4')
+rad = np.zeros(N, 'f4'); tgt = np.zeros(N, 'f4'); alpha = np.zeros(N, 'f4')
+hue = np.zeros((N, 3), 'f4'); seed = np.zeros(N, 'f4'); age = np.zeros(N, 'f4')
+alive = np.zeros(N, bool); dying = np.zeros(N, bool)
+TEX = np.zeros((1, 2 * N, 4), 'f4')
+STAT = {'count': 0, 'cover': 0.0}
+W_POOL = np.array([0.34, 0.24, 0.18, 0.13, 0.11])
+
+def _p(n):
+    return getattr(parent().par, n).eval()
+
+def reset():
+    alive[:] = False; dying[:] = False; alpha[:] = 0
+
+def _spawn(wall, asp, side, pal, level):
+    free = np.where(~alive)[0]
+    if len(free) == 0:
+        return
+    i = free[0]
+    if wall:
+        p = np.array([(side * 0.5 + 0.05 + rng.random() * 0.4) * asp, -0.1], 'f4')
+    else:
+        c = (rng.random((10, 2)) * 0.8 + 0.1).astype('f4')
+        if alive.any():
+            gap = np.min(np.linalg.norm(c[:, None, :] - pos[alive][None], axis=2) - rad[alive][None], axis=1)
+            p = c[int(np.argmax(gap))]
+        else:
+            p = c[0]
+    pos[i] = p; vel[i] = 0
+    tgt[i] = _p('Cellsize') * (0.45 + 1.3 * level + 0.35 * rng.random()) * (1.6 if wall else 1.0)
+    rad[i] = tgt[i] * 0.05
+    if wall:
+        k = rng.permutation([0, 1, 4] if side == 0 else [2, 3, 4])
+    else:
+        k = rng.choice(5, 3, replace=False, p=W_POOL)
+    hue[i] = [pal[k[0]], pal[k[1]], pal[k[2]]]
+    seed[i] = rng.random(); age[i] = 0; alpha[i] = 0
+    alive[i] = True; dying[i] = False
+
+def onFrameStart(frame):
+    wall = _p('Role') == 'wall'
+    asp = 4.0 if wall else 1.0
+    speed = 0.0 if _p('Pause') else _p('Speed')
+    l = op('level1')
+    level = 0.0 if wall or not l.numChans else float(min(1.0, max(0.0, l[0].eval())))
+    pal = [op('palette')[i].eval() for i in range(5)]
+    maxn = int(min(N, _p('Cellcount')))
+    n = int(alive.sum())
+    if wall:
+        for side, cam in ((0, 'cam1'), (1, 'cam2')):
+            rate = _p('Audioseed') * (0.06 if op(cam).par.index.eval() == 1 else 0.01)
+            if n < maxn and rng.random() < rate * speed:
+                _spawn(True, asp, side, pal, 0.3)
+    else:
+        rate = _p('Audioseed') * (0.008 + 0.35 * level) if n >= 6 else 0.2
+        if rng.random() < rate * speed:
+            if n >= maxn:
+                live = np.where(alive & ~dying)[0]
+                if len(live):
+                    dying[live[np.argmax(age[live])]] = True
+            if n < maxn:
+                _spawn(False, asp, 0, pal, level)
+    idx = np.where(alive)[0]
+    if len(idx):
+        rad[idx] += (tgt[idx] - rad[idx]) * 0.02 * speed
+        P = pos[idx]; R = rad[idx]
+        d = P[:, None, :] - P[None, :, :]
+        dist = np.linalg.norm(d, axis=2) + 1e-6
+        ov = np.clip((R[:, None] + R[None, :]) * 0.92 - dist, 0, None)
+        np.fill_diagonal(ov, 0)
+        push = (d / dist[..., None] * ov[..., None]).sum(1) * 0.05
+        t = absTime.seconds
+        drift = np.stack([np.sin(seed[idx] * 12.9 + t * 0.13 + P[:, 1] * 3.0),
+                          np.cos(seed[idx] * 7.3 + t * 0.11 + P[:, 0] * 3.0)], 1) * 0.0004 * (0.3 + _p('Swirl'))
+        v = vel[idx] * 0.9 + push + drift
+        if wall:
+            v[:, 1] += 0.00006 * (0.2 + _p('Gravity'))
+        vel[idx] = v
+        pos[idx] += v * speed
+        pos[idx, 0] = np.clip(pos[idx, 0], R * 0.6, asp - R * 0.6)
+        if wall:
+            dying[idx[pos[idx, 1] - R > 1.0]] = True
+        else:
+            pos[idx, 1] = np.clip(pos[idx, 1], R * 0.6, 1.0 - R * 0.6)
+        age[idx] += 1.0 / 60.0
+        alpha[idx] = np.where(dying[idx], alpha[idx] - 0.01 * max(speed, 0.2), np.minimum(1.0, alpha[idx] + 0.02))
+        gone = idx[dying[idx] & (alpha[idx] <= 0)]
+        alive[gone] = False; dying[gone] = False
+    a = np.where(alive, np.clip(alpha, 0, 1), 0)
+    TEX[0, 0::2, 0] = pos[:, 0]; TEX[0, 0::2, 1] = pos[:, 1]; TEX[0, 0::2, 2] = rad; TEX[0, 0::2, 3] = a
+    TEX[0, 1::2, 0:3] = hue; TEX[0, 1::2, 3] = seed
+    STAT['count'] = int(alive.sum())
+    STAT['cover'] = float((np.pi * rad ** 2 * a).sum() / asp)
+    op('cells').cook(force=True)
+    return
+'''
+
+CELLS_TOP = r'''def onSetupParameters(scriptOp):
+    return
+
+def onCook(scriptOp):
+    scriptOp.copyNumpyArray(op('cells_exec').module.TEX)
+    return
+'''
+
+RESET = r'''def onPulse(par):
+    if par.name == 'Reset':
+        op('cells_exec').module.reset()
+    return
+
+def onValueChange(par, prev):
+    if par.name == 'Role':
+        op('cells_exec').module.reset()
+    return
+'''
+
+LOGGER = r'''# Writes what the engine sees into NODE's app log (via the template's Log()).
+_last = {}
+
+def _log(msg):
+    o = parent()
+    while o is not None:
+        f = getattr(o, 'Log', None)
+        if callable(f):
+            try:
+                f(msg)
+            except Exception:
+                pass
+            return
+        o = o.parent()
+    print(msg)
+
+def onStart():
+    _log('[bio] started')
+    return
+
+def onFrameStart(frame):
+    if frame % 60:
+        return
+    try:
+        r = op('../resolution')
+        n1, n2 = op('ndi_in1'), op('ndi_in2')
+        pal = op('palette')
+        state = {
+            'role': parent().par.Role.eval(),
+            'model': parent().par.Model.eval(),
+            'resolution': '%dx%d' % (r[0].eval(), r[1].eval()),
+            'ndi_sources': ', '.join(n1.par.name.menuNames) or 'none found',
+            'ndi_in1': '%s %dx%d' % (n1.par.name.eval() or '-', n1.width, n1.height),
+            'ndi_in2': '%s %dx%d' % (n2.par.name.eval() or '-', n2.width, n2.height),
+            'ndi_out': op('ndi_out').par.name.eval() if op('ndi_out').par.active.eval() else 'off',
+            'osc': 'port %d, %d channels' % (int(parent().par.Oscport.eval()), op('osc_in').numChans),
+            'palette': ' '.join('%.2f' % pal[i].eval() for i in range(5)),
+        }
+        for k, v in state.items():
+            if k == 'palette' and frame % 600:
+                continue
+            if _last.get(k) != v:
+                _last[k] = v
+                _log('[bio] %s: %s' % (k, v))
+    except Exception as e:
+        _log('[bio] logger error: %s' % e)
+    return
+'''
+
+# ================================================================ build ca
+cc = op('/template/custom_content')
+old = cc.op('ca')
+keep = {}
+if old is not None:
+    for n in ('Ndiextraips', 'Oscport', 'Ndisource1', 'Ndisource2', 'Role', 'Model'):
+        if hasattr(old.par, n):
+            keep[n] = getattr(old.par, n).eval()
+    old.destroy()
+
+MODELS = ['ink', 'section', 'fluoro', 'pebble', 'watercolor']
+ca = place(cc.create(td.baseCOMP, 'ca'), 0, 2)
+ca.color = (0.15, 0.45, 0.35)
+ip = ca.appendCustomPage('Setup')
+addmenu(ip, 'Role', 'Role', ['pool1', 'pool2', 'wall'], ['LED pool 1', 'LED pool 2', 'Projector wall'],
+        keep.get('Role') if keep.get('Role') in ('pool1', 'pool2', 'wall') else 'pool1')
+addstr(ip, 'Ndisource1', 'NDI source 1 contains (pool: camera, wall: pool 1)', keep.get('Ndisource1', 'iPhone'))
+addstr(ip, 'Ndisource2', 'NDI source 2 contains (wall: pool 2)', keep.get('Ndisource2', 'NODE_POOL2'))
+addstr(ip, 'Ndiextraips', 'NDI extra IPs (sender IPs)', keep.get('Ndiextraips', ''))
+addnum(ip, 'int', 'Oscport', 'OSC in port', int(keep.get('Oscport', 7001)), 1024, 65535)
+addtog(ip, 'Mirror', 'Mirror camera', True)
+lk = ca.appendCustomPage('Look')
+addmenu(lk, 'Model', 'Model', MODELS, ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor'],
+        keep.get('Model') if keep.get('Model') in MODELS else 'ink')
+addnum(lk, 'float', 'Glass', 'Frosted glass', 0.6, 0, 1)
+addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
+addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
+addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
+add_controls(ca)
+ca.par.Showinputs.default = ca.par.Showinputs.val = False
+
+C = 'parent().par.'
+ROLE = "(1 if %sRole.eval() == 'wall' else 0)" % C
+ASP = "(4.0 if %sRole.eval() == 'wall' else 1.0)" % C
+
+def cdat(name, text, x, y, optype=td.textDAT):
+    d = place(ca.create(optype, name), x, y)
+    d.text = text
+    return d
+
+hist_frag = cdat('hist_frag', HIST, 0, -1)
+cells_frag = cdat('cells_frag', CELLS_GLSL, 1, -1)
+glass_frag = cdat('glass_frag', GLASS, 2, -1)
+cells_cb = cdat('cells_script', CELLS_TOP, 3, -1)
+pick = cdat('ndi_pick', NDI_PICK, 0, -2, td.executeDAT); P(pick, 'framestart', True)
+palx = cdat('palette_exec', PALETTE, 1, -2, td.executeDAT); P(palx, 'framestart', True)
+cx = cdat('cells_exec', CELLS_PY, 2, -2, td.executeDAT); P(cx, 'framestart', True)
+lg = cdat('logger', LOGGER, 3, -2, td.executeDAT); P(lg, 'start', True); P(lg, 'framestart', True)
+
+pal = place(ca.create(td.constantCHOP, 'palette'), 4, -2)
+for i, v in enumerate((0.58, 0.02, 0.12, 0.80, 0.45)):
+    P(pal, 'const%dname' % i, 'h%d' % (i + 1)); P(pal, 'const%dvalue' % i, v)
+
+# ---- inputs
+cams, levels = [], []
+for k in (1, 2):
+    row = 0 if k == 1 else 3
+    n = place(ca.create(td.ndiinTOP, 'ndi_in%d' % k), 0, row)
+    P(n, 'extraips', expr=C + 'Ndiextraips')
+    if k == 2:
+        P(n, 'active', expr=ROLE + ' == 1')
+    blk = place(ca.create(td.constantTOP, 'no_signal%d' % k), 0, row + 1)
+    res(blk, 1280, 720)
+    for ch in ('colorr', 'colorg', 'colorb'):
+        P(blk, ch, 0.0)
+    cam = place(ca.create(td.switchTOP, 'cam%d' % k), 1, row)
+    wire(cam, blk, n)
+    P(cam, 'index', expr="1 if (op('ndi_in%d').width > 160 and not op('ndi_in%d').errors()) else 0" % (k, k))
+    small = place(ca.create(td.resolutionTOP, 'small%d' % k), 2, row); wire(small, cam); res(small, 64, 36)
+    hist = place(ca.create(td.glslTOP, 'hist%d' % k), 3, row); wire(hist, small)
+    P(hist, 'pixeldat', hist_frag.path); res(hist, 36, 1); M(hist, 'format', ['rgba32float'])
+    au = place(ca.create(td.audiondiCHOP, 'ndi_audio%d' % k), 0, row + 2)
+    P(au, 'ndiintop', n.path)
+    rms = place(ca.create(td.analyzeCHOP, 'rms%d' % k), 1, row + 2); wire(rms, au)
+    M(rms, 'function', ['rmspower', 'rms'])
+    lag = place(ca.create(td.lagCHOP, 'lag%d' % k), 2, row + 2); wire(lag, rms)
+    P(lag, 'lag1', 0.0); P(lag, 'lag2', 0.25)
+    lvl = place(ca.create(td.mathCHOP, 'level%d' % k), 3, row + 2); wire(lvl, lag)
+    P(lvl, 'gain', expr=C + 'Audiogain')
+    cams.append(cam)
+
+# ---- cells -> frosted glass
+data = place(ca.create(td.scriptTOP, 'cells'), 5, 0)
+P(data, 'callbacks', cells_cb.path); M(data, 'format', ['rgba32float'])
+cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, data)
+P(cg, 'pixeldat', cells_frag.path); M(cg, 'format', ['rgba8fixed'])
+res(cg, "max(1, int(op('../resolution')[0] / 2))", "max(1, int(op('../resolution')[1] / 2))")
+uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', 96])])
+bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 40 * ' + C + 'Glass')
+gl = place(ca.create(td.glslTOP, 'glass'), 8, 0); wire(gl, cg, bl, cams[0])
+P(gl, 'pixeldat', glass_frag.path); M(gl, 'format', ['rgba8fixed']); M(gl, 'inputfiltertype', ['linear'])
+res(gl, "op('../resolution')[0]", "op('../resolution')[1]")
+uniforms(gl, [('uG', [C + 'Glass', C + 'Grain', 'absTime.seconds', C + 'Model.menuIndex']),
+              ('uS', [ASP, 'float(%sShowinputs.eval())' % C, 'float(%sMirror.eval())' % C])])
+out_top = place(ca.create(td.outTOP, 'out1'), 9, 0); wire(out_top, gl)
+
+nsm = place(ca.create(td.resolutionTOP, 'ndi_small'), 9, 1); wire(nsm, gl); res(nsm, 800, 800)
+no = place(ca.create(td.ndioutTOP, 'ndi_out'), 10, 1); wire(no, nsm)
+P(no, 'name', expr="'NODE_POOL1' if %sRole.eval() == 'pool1' else 'NODE_POOL2'" % C)
+P(no, 'active', expr=ROLE + ' == 0')
+
+# ---- generative drone (cell coverage -> loudness)
+drones = []
+for side, freq, col in (('l', 110.0, 0), ('r', 82.41, 1)):
+    o = place(ca.create(td.audiooscillatorCHOP, 'drone_' + side), 5, 4 + col)
+    M(o, 'wavetype', ['sin'])
+    P(o, 'frequency', freq)
+    P(o, 'amp', expr="min(1.0, op('cells_exec').module.STAT['cover'] * 2.0) * %sVolume.eval() * 0.3" % C)
+    drones.append(o)
+ren_l = place(ca.create(td.renameCHOP, 'drone_l_ch'), 6, 4); wire(ren_l, drones[0])
+P(ren_l, 'renamefrom', '*'); P(ren_l, 'renameto', 'chan1')
+ren = place(ca.create(td.renameCHOP, 'drone_r_ch'), 6, 5); wire(ren, drones[1])
+P(ren, 'renamefrom', '*'); P(ren, 'renameto', 'chan2')
+mrg = place(ca.create(td.mergeCHOP, 'drone'), 7, 4); wire(mrg, ren_l, ren)
+out_chop = place(ca.create(td.outCHOP, 'out2'), 8, 4); wire(out_chop, mrg)
+
+# ---- OSC in + reset
+osc_in = place(ca.create(td.oscinCHOP, 'osc_in'), 0, 7)
+P(osc_in, 'port', expr=C + 'Oscport')
+oe = cdat('osc_exec', OSC_RAW, 1, 7, td.chopexecuteDAT)
+P(oe, 'chop', osc_in.path)
+for t in ('offtoon', 'whileon', 'ontooff', 'whileoff'):
+    P(oe, t, False)
+P(oe, 'valuechange', True)
+pe = cdat('reset_exec', RESET, 2, 7, td.parameterexecuteDAT)
+P(pe, 'op', ca.path); P(pe, 'pars', 'Reset Role'); P(pe, 'onpulse', True); P(pe, 'valuechange', True); P(pe, 'custom', True)
+
+for c in ca.outputConnectors:
+    try:
+        tgt = cc.op('out1') if c.outOP.isTOP else cc.op('out2')
+        c.connect(tgt.inputConnectors[0])
+    except Exception as e:
+        WARN.append('connect %s: %s' % (c, e))
+
+print('[v6] built', ca.path, 'role', ca.par.Role.eval(), 'model', ca.par.Model.eval())
+print('[v6] %d warnings' % len(WARN))
+for w in WARN:
+    print('   WARN', w)
