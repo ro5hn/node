@@ -105,9 +105,17 @@ The laptop rig also listens on port 7000 for TouchOSC. Values there are 0–1 an
    Talk into the phone for ~6 s. It prints PASS/FAIL per link and saves `cam1/2.png`, `out_pool1/pool2/wall/atlas.png` and `smoke_report.txt` to `~/node_smoke`.
    Note: `source` overwrites *Ndisource1/2* on `ca` (one phone feeds both pools).
 
+## Pool .tox export (1600×1600, one per pool)
+
+NODE loads three .tox files: one per pool (1600×1600) and one for the wall (8640×2160, not done yet).
+With `node_mvp.toe` open, run in the TD Textport:
+`exec(open('<abs path>/scripts/export_pools.py').read())`
+It writes `node_bio_pool1.tox` (Surface `pool1`, OSC 7001) and `node_bio_pool2.tox` (Surface `pool2`, OSC 7002) to `~/Downloads`, with `default_resolution` 1600×1600, then restores the live project. Each pool listens on its own OSC port so both can run on one machine. Current exports are in `tox/`.
+
 ## Known gaps / next steps
 
-- **How NODE loads the .tox.** If it's loaded once per surface, each instance runs its own world, and `auto` can't tell pool 1 from pool 2. Options: upload one .tox per surface with *Surface* set, or ask NODE to accept a single `atlas` output.
+- **Wall .tox.** Not exported yet. Each .tox runs its own world, so the pools don't feed the wall across files yet.
+- **Laptop OSC rig.** It sends to one port; pool 2 listens on 7002.
 - **Not built yet:**
   - Using voice pitch (only volume is used now)
   - Species chosen from the camera's dominant colors
