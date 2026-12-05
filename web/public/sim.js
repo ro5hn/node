@@ -141,13 +141,13 @@ export class Sim {
   // Advance the world by dt seconds (8 steps per 1/60 s, like the TD version).
   update(dt, P) {
     const gl = this.gl;
-    this.time += dt;
     this.frameNo++;
     const src = () => this.targets[this.cur];
     const dst = () => this.targets[1 - this.cur];
     const gain = P.Audiogain;
     const touches = this.touches.splice(0, 8);
     if (P.Pause > 0.5) return;
+    this.time += dt;
     this._pass(this.prog.inject, dst(), (loc) => {
       this._bind(loc, 'uWorld', 0, src().tex);
       this._bindCams(loc);
