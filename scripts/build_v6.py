@@ -476,6 +476,7 @@ def onFrameStart(frame):
             rate = _p('Audioseed') * (0.06 if op(cam).par.index.eval() == 1 else 0.01)
             if n < maxn and rng.random() < rate * speed:
                 _spawn(True, asp, side, pal, 0.3)
+                n += 1
     else:
         rate = _p('Audioseed') * (0.008 + 0.35 * level) if n >= 6 else 0.2
         if rng.random() < rate * speed:
@@ -507,8 +508,8 @@ def onFrameStart(frame):
             dying[idx[pos[idx, 1] - R > 1.0]] = True
         else:
             pos[idx, 1] = np.clip(pos[idx, 1], R * 0.6, 1.0 - R * 0.6)
-        age[idx] += 1.0 / 60.0
-        alpha[idx] = np.where(dying[idx], alpha[idx] - 0.01 * max(speed, 0.2), np.minimum(1.0, alpha[idx] + 0.02))
+        age[idx] += speed / 60.0
+        alpha[idx] = np.where(dying[idx], alpha[idx] - 0.01 * speed, np.minimum(1.0, alpha[idx] + 0.02 * speed))
         gone = idx[dying[idx] & (alpha[idx] <= 0)]
         alive[gone] = False; dying[gone] = False
     a = np.where(alive, np.clip(alpha, 0, 1), 0)
