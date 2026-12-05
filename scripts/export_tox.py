@@ -20,12 +20,14 @@ DEF = op('/template/default_resolution')
 OSC = CA.op('osc_in')
 NAMES = ('Role', 'Oscport', 'Ndisource1', 'Ndisource2', 'Showinputs', 'Videofile')
 
+NAMES = tuple(n for n in NAMES if hasattr(CA.par, n))
 keep = ([getattr(CA.par, n).eval() for n in NAMES], OSC.par.active.eval(),
         DEF.par.const0value.eval(), DEF.par.const1value.eval())
 try:
     OSC.par.active = True
     CA.par.Showinputs = False
-    CA.par.Videofile = VIDEO
+    if 'Videofile' in NAMES:
+        CA.par.Videofile = VIDEO
     for role, port, w, h, s1, s2 in ROLES:
         CA.par.Role, CA.par.Oscport, CA.par.Ndisource1, CA.par.Ndisource2 = role, port, s1, s2
         DEF.par.const0value, DEF.par.const1value = w, h
