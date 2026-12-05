@@ -85,6 +85,7 @@ wss.on('connection', (ws) => {
     } catch {
       return;
     }
+    if (!m || typeof m !== 'object') return;
     switch (m.type) {
       case 'hello':
         ws.role = String(m.role || 'surface');
@@ -95,7 +96,8 @@ wss.on('connection', (ws) => {
         break;
       case 'set': {
         const changed = {};
-        for (const [k, v] of Object.entries(m.params || {})) {
+        const ps = m.params && typeof m.params === 'object' ? m.params : {};
+        for (const [k, v] of Object.entries(ps)) {
           const c = clampParam(k, v);
           if (c !== undefined) changed[k] = params[k] = c;
         }
