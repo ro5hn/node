@@ -145,7 +145,9 @@ def stage1():
 
     bad = [c for c in CA.findChildren() if c.errors()]
     rec(not bad, 'cook errors', '; '.join('%s: %s' % (c.name, c.errors()) for c in bad[:5]) or 'none')
-    rec(OUT.width > 0, 'template out_1', '%dx%d, surface=%s' % (OUT.width, OUT.height, CA.op('surface').module.name()))
+    SURF = 'Surface' if hasattr(CA.par, 'Surface') else 'Role'   # v4 shared world vs v5 one .tox per surface
+    ST['surf_par'] = SURF
+    rec(OUT.width > 0, 'template out_1', '%dx%d, %s=%s' % (OUT.width, OUT.height, SURF.lower(), getattr(CA.par, SURF).eval()))
     d = CA.op('density')
     if d is not None:
         px = tuple(d.sample(x=0, y=0))
@@ -153,18 +155,18 @@ def stage1():
 
     for k in (1, 2):
         rec(True, 'saved cam%d' % k, save(CA.op('cam%d' % k), 'cam%d.png' % k))
-    ST['surface0'] = CA.par.Surface.eval()
-    ST['queue'] = ['pool1', 'pool2', 'wall', 'atlas']
+    ST['surface0'] = getattr(CA.par, SURF).eval()
+    ST['queue'] = ['pool1', 'pool2', 'wall', 'atlas'] if SURF == 'Surface' else [ST['surface0']]
     next_surface()
 
 
 # ---------------------------------------------------------------- stage 2: one frame per surface
 def next_surface():
     if not ST['queue']:
-        CA.par.Surface = ST['surface0']
+        setattr(CA.par, ST['surf_par'], ST['surface0'])
         return report()
     s = ST['queue'].pop(0)
-    CA.par.Surface = s
+    setattr(CA.par, ST['surf_par'], s)
     run(lambda: (rec(True, 'saved surface %s' % s, save(OUT, 'out_%s.png' % s)), next_surface()), delayFrames=5)
 
 
