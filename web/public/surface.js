@@ -15,10 +15,12 @@ const surface = () => {
   return canvas.width / canvas.height > 1.5 ? 'wall' : assigned;
 };
 
+const hello = () => ({ role: 'surface', surface: surface() === 'wall' || requested !== 'auto' ? surface() : 'auto-square' });
+let announced = null;
 const world = runWorld(canvas, {
   role: 'surface',
   simW: Number(q.get('simw')) || 1280,
-  hello: () => ({ role: 'surface', surface: surface() === 'wall' || requested !== 'auto' ? surface() : 'auto-square' }),
+  hello: () => { announced = hello().surface; return hello(); },
   onMessage: (m) => { if (m.type === 'assign') assigned = m.surface; },
 });
 
@@ -36,6 +38,10 @@ window.addEventListener('keydown', (e) => {
 let tick = 0;
 world.onFrame = () => {
   fitCanvas(canvas);
+  if (requested === 'auto' && world.link.online && announced !== hello().surface) {
+    announced = hello().surface;
+    world.link.send({ type: 'hello', ...hello() });
+  }
   const s = surface();
   world.sim.render(s, world.P, world.P.Showinputs > 0.5 && (s === 'wall' || s === 'atlas'));
   if (drone) drone.update(world.sim.density, world.P.Volume);
