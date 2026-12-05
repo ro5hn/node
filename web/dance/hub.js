@@ -174,7 +174,10 @@ export function createDanceHub({ wss, keyOk }) {
         if (e.goneAt && wall - e.goneAt > GRACE_MS) {
           world.leave(e.id);
           tokens.delete(token);
-        } else if (!world.agents.has(e.id)) tokens.delete(token);
+        } else if (!world.agents.has(e.id)) {
+          if (!e.goneAt) send(e.ws, { type: 'me', id: e.id, state: 'gone' });
+          tokens.delete(token);
+        }
         else if (!e.goneAt) send(e.ws, me(e));
       }
     }
