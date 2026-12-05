@@ -111,6 +111,7 @@ export class Sim {
 
   reset() {
     this._pass(this.prog.init, this.targets[this.cur], () => {});
+    this._readDensity();
   }
 
   _pass(prog, target, setup) {
