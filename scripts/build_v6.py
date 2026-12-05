@@ -437,6 +437,9 @@ def _p(n):
 def reset():
     alive[:] = False; dying[:] = False; alpha[:] = 0
 
+GAP = 1.12      # collision radius vs drawn radius (covers the wobbly membrane)
+BOUNCE = 0.85
+
 def _spawn(wall, asp, side, pal, level):
     free = np.where(~alive)[0]
     if len(free) == 0:
@@ -491,26 +494,42 @@ def onFrameStart(frame):
         dying[live[np.argsort(-age[live])[:len(live) - maxn]]] = True
     idx = np.where(alive)[0]
     if len(idx):
-        rad[idx] += (tgt[idx] - rad[idx]) * 0.02 * speed
-        P = pos[idx]; R = rad[idx]
-        d = P[:, None, :] - P[None, :, :]
-        dist = np.linalg.norm(d, axis=2) + 1e-6
-        ov = np.clip((R[:, None] + R[None, :]) * 0.92 - dist, 0, None)
-        np.fill_diagonal(ov, 0)
-        push = (d / dist[..., None] * ov[..., None]).sum(1) * 0.05
+        P = pos[idx].copy(); R = rad[idx].copy(); V = vel[idx].copy()
         t = absTime.seconds
-        drift = np.stack([np.sin(seed[idx] * 12.9 + t * 0.13 + P[:, 1] * 3.0),
-                          np.cos(seed[idx] * 7.3 + t * 0.11 + P[:, 0] * 3.0)], 1) * 0.0004 * (0.3 + _p('Swirl'))
-        v = vel[idx] * 0.9 + push + drift
+        flow = np.stack([np.sin(seed[idx] * 12.9 + t * 0.03 + P[:, 1] * 2.0),
+                         np.cos(seed[idx] * 7.3 + t * 0.025 + P[:, 0] * 2.0)], 1)
+        V = V * (1.0 - 0.015 * speed) + flow * 0.000006 * (0.3 + _p('Swirl')) * speed
         if wall:
-            v[:, 1] += 0.00006 * (0.2 + _p('Gravity'))
-        vel[idx] = v
-        pos[idx] += v * speed
-        pos[idx, 0] = np.clip(pos[idx, 0], R * 0.6, asp - R * 0.6)
+            V[:, 1] += 0.000004 * (0.2 + _p('Gravity')) * speed
+        sp = np.linalg.norm(V, axis=1, keepdims=True) + 1e-9
+        V *= np.minimum(1.0, 0.001 / sp)
+        P += V * speed
+        touch = np.zeros(len(idx), bool)
+        for _ in range(4):
+            d = P[:, None, :] - P[None, :, :]
+            dist = np.linalg.norm(d, axis=2) + 1e-6
+            nrm = d / dist[..., None]
+            ov = np.clip((R[:, None] + R[None, :]) * GAP - dist, 0, None)
+            np.fill_diagonal(ov, 0)
+            hit = ov > 0
+            if not hit.any():
+                break
+            touch |= hit.any(1)
+            P += (nrm * ov[..., None]).sum(1) * 0.5
+            rv = ((V[:, None, :] - V[None, :, :]) * nrm).sum(2)
+            imp = np.where(hit & (rv < 0), -rv * (1.0 + BOUNCE) * 0.5, 0.0)
+            V += (nrm * imp[..., None]).sum(1)
+        lo = R * GAP; hi = asp - R * GAP
+        V[:, 0] = np.where(P[:, 0] < lo, np.abs(V[:, 0]) * BOUNCE, np.where(P[:, 0] > hi, -np.abs(V[:, 0]) * BOUNCE, V[:, 0]))
+        P[:, 0] = np.clip(P[:, 0], lo, np.maximum(lo, hi))
         if wall:
-            dying[idx[pos[idx, 1] - R > 1.0]] = True
+            dying[idx[P[:, 1] - R > 1.0]] = True
         else:
-            pos[idx, 1] = np.clip(pos[idx, 1], R * 0.6, 1.0 - R * 0.6)
+            hi = 1.0 - R * GAP
+            V[:, 1] = np.where(P[:, 1] < lo, np.abs(V[:, 1]) * BOUNCE, np.where(P[:, 1] > hi, -np.abs(V[:, 1]) * BOUNCE, V[:, 1]))
+            P[:, 1] = np.clip(P[:, 1], lo, np.maximum(lo, hi))
+        R = np.where(touch, R * (1.0 - 0.002 * speed), R + (tgt[idx] - R) * 0.01 * speed)
+        pos[idx] = P; vel[idx] = V; rad[idx] = R
         age[idx] += speed / 60.0
         alpha[idx] = np.where(dying[idx], alpha[idx] - 0.01 * speed, np.minimum(1.0, alpha[idx] + 0.02 * speed))
         gone = idx[dying[idx] & (alpha[idx] <= 0)]
