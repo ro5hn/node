@@ -1,8 +1,8 @@
-// Idea 2 phone page (/join): build an avatar, drop it in, then use the phone as a remote.
+// Idea 2 phone page (/join): tap to join, the server hands out a figure, then the phone is a remote.
 import { connect } from '../net.js';
-import { SHAPES, COLORS, FACES, ACCS, NAME_MAX, cleanAvatar, randomAvatar, drawAvatar } from './avatar.js';
+import { drawFigure } from './render.js';
 
-document.title = 'Join the dance';
+document.title = 'Join the loop';
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
@@ -12,37 +12,30 @@ if (!token) {
   token = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now()).replace(/[^\w-]/g, '');
   store.set('dance.token', token);
 }
-let spec = cleanAvatar(store.get('dance.avatar') || randomAvatar());
 let joined = !!store.get('dance.joined');
 let me = null;
-let editing = false;
+const WAITING = { color: 8, build: 2, move: 0, fill: 0, head: 1 };
 
 document.body.innerHTML = `
 <div class="phone">
   <canvas id="preview"></canvas>
-  <div id="build">
-    <h1>Make yourself</h1>
-    <div class="opts" id="shape"></div>
-    <div class="opts colors" id="color"></div>
-    <div class="opts" id="face"></div>
-    <div class="opts" id="acc"></div>
-    <input id="name" maxlength="${NAME_MAX}" placeholder="Name (optional)" autocomplete="off">
-    <label class="pers">How do you move through people?
-      <input id="pers" type="range" min="0" max="1" step="0.01">
-      <span><i>Loyal</i><i>Social butterfly</i></span></label>
-    <button id="go" class="primary">Drop me in</button>
+  <div id="start">
+    <h1>Human in the loop</h1>
+    <p class="lede">Tap to drop a dancer onto the wall. It will drift, find others and close loops of 3 or 4.</p>
+    <button id="go" class="primary">Join the loop</button>
   </div>
   <div id="remote" hidden>
+    <p class="lede">This is you. Find yourself on the wall.</p>
     <h1 id="state">&nbsp;</h1>
     <p id="sub">&nbsp;</p>
     <div id="match" hidden><canvas id="matchPic"></canvas><p id="matchText"></p></div>
     <div class="acts">
       <button data-act="reach" class="primary">Reach out<small>leave and find someone new</small></button>
-      <button data-act="hold">Hold on<small>stay in this circle</small></button>
+      <button data-act="hold">Hold on<small>stay in this loop</small></button>
       <button data-act="wave">Wave<small>send a heart</small></button>
     </div>
     <p id="met"></p>
-    <div class="small"><button id="edit">Change my look</button><button id="leave">Say goodbye</button></div>
+    <div class="small"><button id="leave">Say goodbye</button></div>
   </div>
   <p id="net" class="net"></p>
 </div>`;
@@ -51,81 +44,21 @@ const $ = (id) => document.getElementById(id);
 const preview = $('preview');
 const pctx = preview.getContext('2d');
 
-function icon(draw) {
-  const c = document.createElement('canvas');
-  c.width = c.height = 96;
-  draw(c.getContext('2d'));
-  return c;
+function show(on) {
+  $('start').hidden = on;
+  $('remote').hidden = !on;
 }
-function chips(box, values, field, iconFor) {
-  for (const v of values) {
-    const b = document.createElement('button');
-    b.className = 'chip';
-    b.dataset.v = v;
-    b.setAttribute('aria-label', String(v));
-    b.appendChild(iconFor(v));
-    b.onclick = () => {
-      spec[field] = v;
-      refresh();
-    };
-    box.appendChild(b);
-  }
-}
-const base = () => ({ ...spec });
-chips($('shape'), SHAPES, 'shape', (v) => icon((c) => drawAvatar(c, { ...base(), shape: v, acc: 'none' }, 48, 52, 26)));
-chips($('color'), COLORS.map((_, i) => i), 'color', (i) => icon((c) => {
-  c.fillStyle = COLORS[i];
-  c.beginPath();
-  c.arc(48, 48, 34, 0, Math.PI * 2);
-  c.fill();
-}));
-chips($('face'), FACES, 'face', (v) => icon((c) => drawAvatar(c, { ...base(), shape: 'circle', face: v, acc: 'none' }, 48, 50, 30)));
-chips($('acc'), ACCS, 'acc', (v) => icon((c) => {
-  if (v === 'none') {
-    c.strokeStyle = '#888';
-    c.lineWidth = 5;
-    c.beginPath();
-    c.arc(48, 48, 26, 0, Math.PI * 2);
-    c.moveTo(30, 66);
-    c.lineTo(66, 30);
-    c.stroke();
-  } else drawAvatar(c, { ...base(), shape: 'circle', acc: v, face: 'happy' }, 48, 64, 20);
-}));
-$('name').value = spec.name;
-$('name').oninput = () => (spec.name = $('name').value.slice(0, NAME_MAX));
-$('pers').value = spec.personality;
-$('pers').oninput = () => (spec.personality = Number($('pers').value));
-
-function refresh() {
-  for (const [field, box] of [['shape', 'shape'], ['color', 'color'], ['face', 'face'], ['acc', 'acc']]) {
-    for (const b of $(box).children) b.classList.toggle('on', String(spec[field]) === b.dataset.v);
-  }
-  // redraw shape and face icons in the chosen colour
-  const redraw = (box, fn) => [...$(box).children].forEach((b) => {
-    const c = b.firstChild.getContext('2d');
-    c.clearRect(0, 0, 96, 96);
-    fn(c, b.dataset.v);
-  });
-  redraw('shape', (c, v) => drawAvatar(c, { ...spec, shape: v, acc: 'none', face: 'happy' }, 48, 52, 26));
-  redraw('face', (c, v) => drawAvatar(c, { ...spec, shape: 'circle', face: v, acc: 'none' }, 48, 50, 30));
-}
-refresh();
-
-function showBuild(on) {
-  $('build').hidden = !on;
-  $('remote').hidden = on;
-  $('go').textContent = joined ? 'Save' : 'Drop me in';
-}
-showBuild(!joined);
+show(joined);
 
 const link = connect(() => ({ role: 'phone' }), (m) => {
-  if (m.type === 'init') joinNow(false);
-  else if (m.type === 'me') {
+  if (m.type === 'init') {
+    if (joined) send(false);
+  } else if (m.type === 'me') {
     if (m.state === 'gone') {
       joined = false;
       store.set('dance.joined', false);
       me = null;
-      showBuild(true);
+      show(false);
       return;
     }
     me = m;
@@ -133,20 +66,15 @@ const link = connect(() => ({ role: 'phone' }), (m) => {
   } else if (m.type === 'full') $('net').textContent = 'The dance floor is full right now. Try again in a minute.';
 }, '/dance');
 
-// on every (re)connect: resume our avatar if we had one
-function joinNow(withAvatar) {
-  if (!joined && !withAvatar) return;
-  setTimeout(() => link.send({ type: 'join', token, avatar: withAvatar ? cleanAvatar(spec) : undefined }), 50);
+function send(fresh) {
+  setTimeout(() => link.send({ type: 'join', token, fresh }), 50);
 }
 
 $('go').onclick = () => {
-  spec = cleanAvatar(spec);
-  store.set('dance.avatar', spec);
   joined = true;
   store.set('dance.joined', true);
-  editing = false;
-  joinNow(true);
-  showBuild(false);
+  send(true);
+  show(true);
   $('state').textContent = 'Falling in…';
 };
 for (const b of document.querySelectorAll('[data-act]')) {
@@ -155,32 +83,20 @@ for (const b of document.querySelectorAll('[data-act]')) {
     if (navigator.vibrate) navigator.vibrate(30);
   };
 }
-$('edit').onclick = () => {
-  editing = true;
-  showBuild(true);
-};
 $('leave').onclick = () => {
   link.send({ type: 'act', what: 'leave' });
   joined = false;
   store.set('dance.joined', false);
   me = null;
-  showBuild(true);
+  show(false);
 };
 
-function list(names) {
-  const named = names.filter(Boolean);
-  const others = names.length - named.length;
-  const parts = named.slice(0, 3);
-  const rest = others + Math.max(0, named.length - 3);
-  if (rest) parts.push(`${rest} other${rest > 1 ? 's' : ''}`);
-  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
-}
-
 function renderMe() {
-  if (!me || editing) return;
+  if (!me) return;
+  const n = me.mates.length;
   const S = {
-    circle: ['Dancing', `with ${list(me.mates)}`],
-    drifting: ['Drifting', 'looking for someone to connect with'],
+    circle: n >= 2 ? ['In a loop', `with ${n} others`] : ['Holding hands', 'waiting for one more to close the loop'],
+    drifting: ['Drifting', 'looking for people to loop with'],
     spotlight: ['Someone is looking for you', 'you have been pulled toward a stranger'],
     leaving: ['Saying goodbye', 'your threads stay on the wall'],
   }[me.state] || ['', ''];
@@ -194,12 +110,12 @@ function renderMe() {
     const c = $('matchPic');
     c.width = c.height = 120;
     const x = c.getContext('2d');
-    x.clearRect(0, 0, 120, 120);
-    drawAvatar(x, m.spec, 60, 66, 32);
-    const who = m.ghost ? 'a ghost dancer' : m.spec.name || 'this person';
+    x.fillStyle = '#f3ead7';
+    x.fillRect(0, 0, 120, 120);
+    drawFigure(x, m.spec, 60, 62, 24, performance.now() / 1000);
     $('matchText').textContent = m.found
-      ? `You found ${who}!${m.ghost ? '' : ' Say hi in real life.'}`
-      : m.ghost ? `You're being pulled toward ${who}.` : `You've been matched with ${who}. Find them in the room.`;
+      ? `You found them!${m.ghost ? '' : ' Say hi in real life.'}`
+      : m.ghost ? "You're being pulled toward a ghost dancer." : "You've been matched with this person. Find them in the room.";
   }
 }
 
@@ -208,8 +124,9 @@ function loop(t) {
   const w = preview.clientWidth * dpr;
   const h = preview.clientHeight * dpr;
   if (preview.width !== w || preview.height !== h) (preview.width = w), (preview.height = h);
-  pctx.clearRect(0, 0, w, h);
-  drawAvatar(pctx, spec, w / 2, h * 0.58, Math.min(w, h) * 0.24, { t: t / 1000, beat: 0.8 });
+  pctx.fillStyle = '#f3ead7';
+  pctx.fillRect(0, 0, w, h);
+  drawFigure(pctx, me?.spec || WAITING, w / 2, h * 0.55, Math.min(w, h) * 0.16, t / 1000);
   $('net').textContent = link.online ? ($('net').textContent.includes('full') ? $('net').textContent : '') : 'Reconnecting…';
   requestAnimationFrame(loop);
 }

@@ -435,11 +435,13 @@ function background(ctx, style, rect, X, Y, u, sx) {
 }
 
 // A person made of joints and limbs. `up` points away from the circle's centre, hands reach toward neighbours.
-function joints(x, y, r, up, hands, t, beat, leaving) {
+function joints(x, y, r, up, hands, t, beat, leaving, look = {}) {
   const ux = Math.cos(up);
   const uy = -Math.sin(up);
-  const P = (along, side) => [x + ux * along * r - uy * side * r, y + uy * along * r + ux * side * r];
   const swing = Math.sin(t * Math.PI * 2 * beat);
+  const [sa, ss] = [[1.15, 0.85], [0.88, 1.18], [1, 1]][look.build ?? 2] || [1, 1];
+  const bob = look.move === 2 ? Math.abs(swing) * 0.22 : 0;
+  const P = (along, side) => [x + ux * (along * sa + bob) * r - uy * side * ss * r, y + uy * (along * sa + bob) * r + ux * side * ss * r];
   const head = P(1.15, 0);
   const neck = P(0.7, 0);
   const hip = P(-0.15, 0);
@@ -457,7 +459,10 @@ function joints(x, y, r, up, hands, t, beat, leaving) {
       return [s[0] + (mx - s[0]) * k, s[1] + (my - s[1]) * k];
     }
     const side = i ? 1 : -1;
-    return leaving && i ? P(1.5 + 0.2 * Math.sin(t * 12), 0.6) : P(0.1 + swing * side * 0.25, side * 0.85);
+    if (leaving && i) return P(1.5 + 0.2 * Math.sin(t * 12), 0.6);
+    if (look.move === 0) return P(1.5 + swing * side * 0.15, side * 0.75);
+    if (look.move === 2) return P(0.35 - Math.abs(swing) * 0.3, side * 0.95);
+    return P(0.1 + swing * side * 0.25, side * 0.85);
   });
   const limbs = [[neck, hip], [shoulders[0], shoulders[1]], [shoulders[0], handPts[0]], [shoulders[1], handPts[1]], [hip, knees[0]], [knees[0], feet[0]], [hip, knees[1]], [knees[1], feet[1]]];
   return { P, head, neck, hip, shoulders, handPts, knees, feet, limbs };
@@ -524,7 +529,7 @@ function haringScene(ctx, S, pos, ring, X, Y, r, t, tempo, night) {
       const py = Y(p[1]);
       const hands = rg ? [rg.left, rg.right].map((n) => n && pos.get(n)).map((q) => q && [X(q[0]), Y(q[1])]) : [null, null];
       const up = rg ? Math.atan2(p[1] - rg.cy, p[0] - rg.cx) : Math.PI / 2;
-      return { id, px, py, color: COLORS[a.spec.color], leaving: p[2] & 2, J: joints(px, py, r, up, hands, t + id * 0.37, p[2] & 1 ? tempo : tempo * 0.6, p[2] & 2) };
+      return { id, px, py, color: COLORS[a.spec.color], leaving: p[2] & 2, spec: a.spec, J: joints(px, py, r, up, hands, t + id * 0.37, p[2] & 1 ? tempo : tempo * 0.6, p[2] & 2, a.spec) };
     });
     const closed = !g.solo && !g.open && men.length > 2;
     const cx = closed ? X(g.c[0]) : 0;
@@ -551,7 +556,7 @@ function haringScene(ctx, S, pos, ring, X, Y, r, t, tempo, night) {
         for (const [a, b] of m.J.limbs) ctx.moveTo(...a), ctx.lineTo(...b);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(m.J.head[0], m.J.head[1], r * 0.4 + extra, 0, Math.PI * 2);
+        ctx.arc(m.J.head[0], m.J.head[1], r * 0.4 * (m.spec.head || 1) + extra, 0, Math.PI * 2);
         ctx.fill();
       }
     };
@@ -583,6 +588,7 @@ function haringScene(ctx, S, pos, ring, X, Y, r, t, tempo, night) {
     ctx.stroke();
     body(o, () => '#111');
     body(0, (m) => (m ? m.color : '#fff'));
+    limbMarks(ctx, men, r);
     if (closed) {
       // Dubuffet cells: each person owns a wedge of the shared body
       for (let i = 0; i < men.length; i++) {
@@ -597,7 +603,7 @@ function haringScene(ctx, S, pos, ring, X, Y, r, t, tempo, night) {
         ctx.fillStyle = men[i].color;
         ctx.fill();
         ctx.clip();
-        const kind = (g.key + i) % 3;
+        const kind = [2, 0, 1][men[i].spec.fill ?? (g.key + i) % 3];
         ctx.strokeStyle = '#111';
         ctx.fillStyle = '#111';
         ctx.lineWidth = Math.max(1, r * 0.07);
@@ -623,6 +629,7 @@ function haringScene(ctx, S, pos, ring, X, Y, r, t, tempo, night) {
       ctx.stroke();
       // the shared limbs and heads sit on top, so the people still read as people
       body(0, (m) => (m ? m.color : '#fff'), false);
+      limbMarks(ctx, men, r);
       // eyes end up wherever the merged body puts them
       for (let i = 0; i < men.length; i++) {
         const h = hips[i];
@@ -637,6 +644,40 @@ function haringScene(ctx, S, pos, ring, X, Y, r, t, tempo, night) {
       }
     }
   }
+}
+
+// stripes or dots along the limbs, from each figure's body fill
+function limbMarks(ctx, men, r) {
+  ctx.strokeStyle = '#111';
+  ctx.fillStyle = '#111';
+  ctx.lineWidth = Math.max(1, r * 0.08);
+  for (const m of men) {
+    const f = m.spec.fill;
+    if (!f) continue;
+    ctx.beginPath();
+    for (const [a, b] of m.J.limbs) {
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy);
+      if (len < r * 0.3) continue;
+      const nx = (-dy / len) * r * 0.2;
+      const ny = (dx / len) * r * 0.2;
+      for (let k = r * 0.25; k < len - r * 0.1; k += r * 0.32) {
+        const x = a[0] + (dx / len) * k;
+        const y = a[1] + (dy / len) * k;
+        if (f === 1) ctx.moveTo(x - nx, y - ny), ctx.lineTo(x + nx, y + ny);
+        else ctx.moveTo(x + r * 0.06, y), ctx.arc(x, y, r * 0.06, 0, Math.PI * 2);
+      }
+    }
+    if (f === 1) ctx.stroke();
+    else ctx.fill();
+  }
+}
+
+// one figure on its own, for the phone
+export function drawFigure(ctx, spec, x, y, r, t) {
+  const S = { cur: { circles: [] }, avatars: new Map([[1, { spec }]]) };
+  haringScene(ctx, S, new Map([[1, [0, 0, 1]]]), new Map(), () => x, () => y, r, t, 1, false);
 }
 
 function eye(ctx, x, y, s, t) {

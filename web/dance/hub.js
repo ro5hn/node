@@ -1,8 +1,8 @@
 // Idea 2 relay on /dance: the server owns the world, screens get 20 snapshots a second,
-// phones build an avatar and send actions, the console (keyed) changes settings and fires events.
+// phones join (the server hands out a figure) and send actions, the console (keyed) changes settings and fires events.
 import QRCode from 'qrcode';
 import { World } from './world.js';
-import { cleanAvatar } from '../public/dance/avatar.js';
+import { randomAvatar } from '../public/dance/avatar.js';
 import { defaults, clampParam } from '../public/dance/params.js';
 
 const TICK = 1 / 20;
@@ -52,7 +52,7 @@ export function createDanceHub({ wss, keyOk }) {
     const mates = c ? c.members.filter((id) => id !== a.id).map((id) => world.agents.get(id)) : [];
     return {
       type: 'me', id: a.id, state: a.leaving ? 'leaving' : c ? 'circle' : a.partner ? 'spotlight' : 'drifting',
-      met: a.met, holding: world.t < a.holdUntil,
+      met: a.met, holding: world.t < a.holdUntil, spec: a.spec,
       mates: mates.filter(Boolean).map((m) => (m.ghost || m.hiddenName || !m.spec.name ? '' : m.spec.name)),
       match: partnerInfo(a),
     };
@@ -132,18 +132,13 @@ export function createDanceHub({ wss, keyOk }) {
       if (old && world.agents.has(old.id) && !world.agents.get(old.id).leaving) {
         Object.assign(old, { ws, goneAt: 0 });
         ws.token = token;
-        if (m.avatar) {
-          const a = world.agents.get(old.id);
-          a.spec = cleanAvatar(m.avatar);
-          if (a.hiddenName) a.spec.name = '';
-          broadcast({ type: 'add', id: a.id, spec: a.spec, ghost: false }, isScreen);
-        }
         send(ws, me(old));
         return;
       }
-      if (!m.avatar) return send(ws, { type: 'me', state: 'gone' });
+      // a phone without a live avatar only gets a new one when the visitor taps Join
+      if (m.fresh !== true) return send(ws, { type: 'me', state: 'gone' });
       if (world.humans() >= MAX_HUMANS) return send(ws, { type: 'full' });
-      const a = world.add(cleanAvatar(m.avatar));
+      const a = world.add(randomAvatar());
       tokens.set(token, { id: a.id, ws, goneAt: 0 });
       ws.token = token;
       send(ws, me(tokens.get(token)));

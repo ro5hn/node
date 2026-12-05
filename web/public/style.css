@@ -72,3 +72,6 @@ html:has(.phone), body:has(.phone) { overflow: auto; }
 .seg { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
 .seg button { padding: 8px 12px; font-size: 14px; }
 .seg button.on { background: #ff7a2e; border-color: #ff7a2e; color: #111; }
+.phone .lede { text-align: center; opacity: .8; margin: 4px 0; }
+#preview { border-radius: 14px; }
+#start #go { width: 100%; }

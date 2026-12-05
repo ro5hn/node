@@ -26,9 +26,19 @@ export function cleanAvatar(a) {
   };
 }
 
+// the variety we hand out: flat Haring colours, three builds, three dance moves, three body fills
+export const HARING = [0, 2, 5, 3, 7, 1];
+export const BUILDS = ['tall', 'stocky', 'average'];
+export const MOVES = ['arms up', 'side-step', 'bounce'];
+export const FILLS = ['plain', 'stripes', 'dots'];
+
 export function randomAvatar(rand = Math.random) {
   const r = (list) => list[Math.floor(rand() * list.length)];
-  return { shape: r(SHAPES), color: Math.floor(rand() * COLORS.length), face: r(FACES), acc: rand() < 0.5 ? 'none' : r(ACCS), name: '', personality: rand() };
+  const i = (n) => Math.floor(rand() * n);
+  return {
+    shape: r(SHAPES), color: r(HARING), face: r(FACES), acc: rand() < 0.5 ? 'none' : r(ACCS), name: '', personality: rand(),
+    build: i(BUILDS.length), move: i(MOVES.length), fill: i(FILLS.length), head: Math.round((0.85 + rand() * 0.3) * 100) / 100,
+  };
 }
 
 function shapePath(ctx, shape, r) {
