@@ -96,6 +96,15 @@ The scripts were written against TouchDesigner 2025.32460 (macOS, Non-Commercial
 
 The laptop rig also listens on port 7000 for TouchOSC. Values there are 0–1 and get mapped to each parameter's range.
 
+## Smoke test (iPhone NDI → TD → pools + wall)
+
+1. iPhone: install an NDI camera app (e.g. *NDI HX Camera*), join the same Wi-Fi as the laptop, start streaming with mic on. Note the source name and the phone's IP.
+2. Mac Terminal: `bash scripts/smoke_net.sh <iphone_ip> [engine_ip]` — subnet, ping, mDNS NDI discovery, NDI TCP ports.
+3. TD Textport (with `node_mvp.toe` open):
+   `SMOKE = {'source': '<part of iPhone NDI name>', 'sender_ip': '<iphone_ip>'}; exec(open('<abs path>/scripts/smoke_test.py').read())`
+   Talk into the phone for ~6 s. It prints PASS/FAIL per link and saves `cam1/2.png`, `out_pool1/pool2/wall/atlas.png` and `smoke_report.txt` to `~/node_smoke`.
+   Note: `source` overwrites *Ndisource1/2* on `ca` (one phone feeds both pools).
+
 ## Known gaps / next steps
 
 - **How NODE loads the .tox.** If it's loaded once per surface, each instance runs its own world, and `auto` can't tell pool 1 from pool 2. Options: upload one .tox per surface with *Surface* set, or ask NODE to accept a single `atlas` output.
