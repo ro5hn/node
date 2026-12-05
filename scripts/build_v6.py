@@ -486,6 +486,9 @@ def onFrameStart(frame):
                     dying[live[np.argmax(age[live])]] = True
             if n < maxn:
                 _spawn(False, asp, 0, pal, level)
+    live = np.where(alive & ~dying)[0]
+    if len(live) > maxn:
+        dying[live[np.argsort(-age[live])[:len(live) - maxn]]] = True
     idx = np.where(alive)[0]
     if len(idx):
         rad[idx] += (tgt[idx] - rad[idx]) * 0.02 * speed
