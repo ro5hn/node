@@ -261,9 +261,6 @@ def _vset(name, value):
         if p is not None:
             v = lo + (hi - lo) * t
             p.val = int(round(v)) if p.style == 'Int' else v
-    for par in ('Pause', 'Showinputs'):
-        if getattr(c.par, par, None) is not None:
-            setattr(c.par, par, False)
     return True
 
 def _vreset():
