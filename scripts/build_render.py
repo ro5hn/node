@@ -83,7 +83,7 @@ def addtog(page, name, label, val):
     return p
 
 RECORDER = r'''# Offline render state machine. start() -> warmup frames -> saves frames -> stop().
-import os
+import os, re
 
 SURFACES = ('wall', 'pool1', 'pool2')
 LEVEL_PARS = ('vec0valuex', 'vec0valuey')    # inject's uLevel (audio level per pool)
@@ -122,7 +122,7 @@ def start():
         d = os.path.join(folder, name)
         os.makedirs(d, exist_ok=True)
         for f in os.listdir(d):
-            if f.startswith(name + '_') and f.endswith('.jpg'):
+            if re.fullmatch(name + r'_\d{5}\.jpg', f):
                 os.remove(os.path.join(d, f))
     s = {
         'folder': folder, 'fps': fps,
