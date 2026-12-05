@@ -8,6 +8,7 @@ from td import *
 E = dict(globals().get('EXPORT') or {})
 OUT_DIR = os.path.expanduser(E.get('out_dir', '~/Downloads'))
 CAM = E.get('camera', 'iPad')
+VIDEO = E.get('video', '')
 #        role     OSC   width height  NDI source 1   NDI source 2
 ROLES = [('pool1', 7001, 1600, 1600, CAM,          ''),
          ('pool2', 7002, 1600, 1600, CAM,          ''),
@@ -17,13 +18,14 @@ T = op('/template')
 CA = op('/template/custom_content/ca')
 DEF = op('/template/default_resolution')
 OSC = CA.op('osc_in')
-NAMES = ('Role', 'Oscport', 'Ndisource1', 'Ndisource2', 'Showinputs')
+NAMES = ('Role', 'Oscport', 'Ndisource1', 'Ndisource2', 'Showinputs', 'Videofile')
 
 keep = ([getattr(CA.par, n).eval() for n in NAMES], OSC.par.active.eval(),
         DEF.par.const0value.eval(), DEF.par.const1value.eval())
 try:
     OSC.par.active = True
     CA.par.Showinputs = False
+    CA.par.Videofile = VIDEO
     for role, port, w, h, s1, s2 in ROLES:
         CA.par.Role, CA.par.Oscport, CA.par.Ndisource1, CA.par.Ndisource2 = role, port, s1, s2
         DEF.par.const0value, DEF.par.const1value = w, h
