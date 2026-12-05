@@ -37,7 +37,10 @@ function loop() {
   const v = view();
   scene.draw(ctx, v, w, h);
   chord.update(scene, v);
-  if (link.online && announced !== hello().surface) link.send({ type: 'hello', ...hello() });
+  if (link.online && announced !== hello().surface) {
+    announced = hello().surface;
+    link.send({ type: 'hello', ...hello() });
+  }
   frames++;
   const now = performance.now();
   if (now - fpsAt > 1000) (fps = frames), (frames = 0), (fpsAt = now);
