@@ -235,13 +235,13 @@ function blob(x,y,r,c,a){const g=g2.createRadialGradient(x,y,0,x,y,r);g.addColor
 function frame(t){const dt=Math.min(.1,(t-lt)/1000);lt=t;requestAnimationFrame(frame);if(!S||!cv.width)return;
  const W=cv.width,H=cv.height,x0=W/2,y0=H/2,e=S.Energy,b=S.Bloom,f=S.Frost,v=S.Voice,m=S.Model.v;
  pulse+=((S.level||0)*v*2.5-pulse)*Math.min(1,dt*6);ph+=dt*(.1+1.4*e);
- const R=Math.min(W,H)*(.2+.17*b)*(1+.12*Math.min(1,pulse));
+ const R=Math.min(W,H)*(.27+.15*b)*(1+.12*Math.min(1,pulse));
  g2.setTransform(1,0,0,1,0,0);g2.clearRect(0,0,W,H);g2.globalCompositeOperation='source-over';
  // chromatic halo
  g2.lineWidth=R*.1;for(const [k,i] of [[-1,2],[1,4],[0,1]]){g2.strokeStyle=hsl(hu(i),95,70);g2.globalAlpha=.45;g2.beginPath();
   g2.arc(x0+k*R*.05,y0-k*R*.03,R*1.03,0,7);g2.stroke()}g2.globalAlpha=1;
  g2.save();g2.translate(x0,y0);if(m==3)g2.scale(1.25,.88);g2.beginPath();g2.arc(0,0,R,0,7);g2.clip();
- g2.fillStyle=m==2?'#07060a':hsl(hu(0),70,m==1?40:55);g2.fillRect(-R*1.3,-R,R*2.6,R*2);
+ g2.fillStyle=m==2?'#07060a':hsl(hu(0),70,m==1?45:62);g2.fillRect(-R*1.3,-R,R*2.6,R*2);
  for(let i=1;i<5;i++){const a=ph*(i%2?1:-.7)+i*1.7,d=R*(.35+.15*Math.sin(ph*.6+i));
   blob(Math.cos(a)*d,Math.sin(a)*d,R*(.75+.1*i),hsl(hu(i),85,m==2?62:58),m==2?.75:.85)}
  if(m==0){g2.strokeStyle='rgba(20,14,10,.75)';g2.lineWidth=R*.05;g2.beginPath();g2.arc(R*.2*Math.cos(ph),-R*.15,R*.28,0,7);g2.stroke();
@@ -253,7 +253,7 @@ function frame(t){const dt=Math.min(.1,(t-lt)/1000);lt=t;requestAnimationFrame(f
   g2.fillStyle=hsl(hu(3),70,25);g2.beginPath();g2.arc(R*.05,-R*.05,R*.07,0,7);g2.fill()}
  // glossy highlight
  blob(-R*.35,-R*.4,R*.55,'rgba(255,255,255,.55)',.6);g2.restore();
- cv.style.filter='blur('+(1+f*12).toFixed(1)+'px) saturate(1.15)'}
+ cv.style.filter='blur('+(.5+f*6).toFixed(1)+'px) saturate(1.2)'}
 requestAnimationFrame(frame);
 poll();setInterval(poll,700);
 setInterval(()=>{if(Date.now()-last>60000){last=Date.now();fetch('/vreset').catch(()=>{})}},5000);
