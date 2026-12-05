@@ -216,6 +216,7 @@ setInterval(()=>{if(Date.now()-last>60000){last=Date.now();fetch('/vreset').catc
 
 CB = r'''# Kiosk web server: GET / page, GET /state JSON, GET /set?name=&value= sets a laptop control
 import json
+import time
 SHOW = ['Model', 'Speed', 'Swirl', 'Gravity', 'Audioseed', 'Audiogain', 'Cellsize', 'Cellcount',
         'Glass', 'Grain', 'Volume', 'Pause', 'Showinputs']
 
@@ -264,8 +265,12 @@ def _vset(name, value):
     return True
 
 def _vreset():
+    # One reset per idle period, timed from the last visitor touch on any screen
+    if parent().fetch('kiosk_idle_done', False) or time.time() - parent().fetch('kiosk_last', 0) < 60:
+        return
     for k, v in VDEF.items():
         _vset(k, v)
+    parent().store('kiosk_idle_done', True)
 
 def _vstate():
     p = _ctrl().par.Model
@@ -309,6 +314,8 @@ def onHTTPRequest(webServerDAT, request, response):
         try:
             if uri == '/vset':
                 _vset(pars.get('name', ''), pars.get('value', '0'))
+                parent().store('kiosk_last', time.time())
+                parent().store('kiosk_idle_done', False)
             elif uri == '/vreset':
                 _vreset()
             data = _vstate()
