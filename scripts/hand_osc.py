@@ -7,7 +7,8 @@ the parameters below and using them in the shaders. See HAND_CONTROL.md.
 
 Gestures (one hand):
   OPEN PALM  -> drag the slide (pan the microscope view)
-  PINCH      -> hold the pinch and move the hand up/down to zoom in/out
+  CLOSER     -> move the hand towards the camera to zoom in, away to zoom out (--zoommode depth, default)
+  PINCH      -> with --zoommode pinch: hold the pinch and move the hand up/down to zoom in/out
   FIST       -> magnet: the ferrofluid / cells are pulled toward your fist
   no hand    -> after --idle seconds, autopilot slowly drifts and zooms by itself
 
@@ -136,8 +137,14 @@ class Scope:
         self.vx = min(1 - half, max(half, self.vx))
         self.vy = min(1 - half, max(half, self.vy))
 
-    def update(self, gesture, hand, t, dt):
-        """hand: smoothed palm centre in 0..1 screen coords with y up, or None."""
+    def depth_zoom(self, size):
+        """size: palm length (wrist to middle knuckle) / frame height. Far = zoom 1, near = max zoom."""
+        a = self.a
+        k = min(1.0, max(0.0, (size - a.far) / max(1e-3, a.near - a.far)))
+        return math.exp(k * math.log(a.maxzoom))
+
+    def update(self, gesture, hand, t, dt, size=None):
+        """hand: smoothed palm centre in 0..1 screen coords with y up, or None. size: smoothed palm size."""
         a = self.a
         if gesture != self.prev_g:                                   # no jump when switching gesture
             self.prev, self.prev_g = None, gesture
@@ -146,6 +153,9 @@ class Scope:
             if self.prev is not None and gesture == PALM_G:           # drag the slide
                 self.vx -= (hand[0] - self.prev[0]) * a.pangain / self.zoom
                 self.vy -= (hand[1] - self.prev[1]) * a.pangain / self.zoom
+            if a.zoommode == 'depth':
+                if size is not None and gesture != FIST:              # closer = zoom in (held while magnet is on)
+                    self.zoom = self.depth_zoom(size)
             elif self.prev is not None and gesture == PINCH:          # up = zoom in
                 self.zoom *= math.exp((hand[1] - self.prev[1]) * a.zoomgain)
             if gesture == FIST:
@@ -231,6 +241,9 @@ def main():
     ap.add_argument('--zoomgain', type=float, default=3.0, help='zoom speed while pinching')
     ap.add_argument('--ease', type=float, default=4.0, help='output easing (higher = snappier)')
     ap.add_argument('--idle', type=float, default=10.0, help='seconds without a hand before autopilot')
+    ap.add_argument('--zoommode', choices=('depth', 'pinch'), default='depth', help='depth: hand closer = zoom in; pinch: pinch + up/down')
+    ap.add_argument('--far', type=float, default=0.12, help='palm size (share of frame height) for zoom 1')
+    ap.add_argument('--near', type=float, default=0.32, help='palm size for max zoom')
     ap.add_argument('--pinch', type=float, default=0.33, help='pinch threshold (thumb-index / palm size)')
     ap.add_argument('--no-mirror', action='store_true', help="don't mirror the camera")
     ap.add_argument('--no-preview', action='store_true', help='no debug window')
@@ -267,7 +280,7 @@ def main():
         sys.exit('[hand] cannot open camera %d (macOS: allow Camera access for your terminal app)' % a.camera)
     print('[hand] sending to %s ports %s. q = quit, r = reset, m = mirror' % (a.host, a.ports))
 
-    fx, fy = OneEuro(), OneEuro()
+    fx, fy, fs = OneEuro(), OneEuro(), OneEuro(mincutoff=0.6, beta=0.5)
     deb = Debounce()
     scope = Scope(a)
     mirror = not a.no_mirror
@@ -286,16 +299,18 @@ def main():
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         res = landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), int(t * 1000))
 
-        hand, gesture, raw, ratio, pts = None, NONE, NONE, 0.0, None
+        hand, gesture, raw, ratio, pts, size = None, NONE, NONE, 0.0, None, None
         if res.hand_landmarks:
             pts = [(p.x, p.y) for p in res.hand_landmarks[0]]
             raw, centre, ratio = classify(pts, a.pinch)
             gesture = deb(raw)
             hand = (fx(centre[0], t), 1.0 - fy(centre[1], t))           # y up, like TouchDesigner
+            fh, fw = frame.shape[:2]
+            size = fs(math.hypot((pts[0][0] - pts[9][0]) * fw, (pts[0][1] - pts[9][1]) * fh) / fh, t)
         else:
             deb(NONE)
-            fx.reset(); fy.reset()
-        scope.update(gesture, hand, t, dt)
+            fx.reset(); fy.reset(); fs.reset()
+        scope.update(gesture, hand, t, dt, size)
 
         vals = (('zoom', scope.oz), ('viewx', scope.ox), ('viewy', scope.oy),
                 ('magnetx', min(1.0, max(0.0, scope.mx))), ('magnety', min(1.0, max(0.0, scope.my))),
@@ -312,7 +327,8 @@ def main():
                 for x, y in pts:
                     cv2.circle(frame, (int(x * w), int(y * h)), 4, (0, 255, 200), -1)
             lines = ['gesture: %s (raw %s)' % (NAMES[gesture], NAMES[raw]),
-                     'pinch ratio %.2f (< %.2f = pinch)' % (ratio, a.pinch),
+                     ('hand size %.2f (far %.2f .. near %.2f)' % (size, a.far, a.near) if a.zoommode == 'depth' and size is not None
+                      else 'pinch ratio %.2f (< %.2f = pinch)' % (ratio, a.pinch)),
                      'zoom %.2f  view %.2f, %.2f' % (scope.oz, scope.ox, scope.oy),
                      'magnet %.2f at %.2f, %.2f' % (scope.mag, scope.mx, scope.my),
                      'autopilot' if not hand and t - scope.last_hand > a.idle else '']
@@ -320,8 +336,9 @@ def main():
                 cv2.putText(frame, s, (12, 28 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
             if a.web:
                 latest['jpg'] = cv2.imencode('.jpg', cv2.resize(frame, (960, int(960 * h / w))), [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
-                latest['text'] = 'sending %s | %s | zoom %.2f | view %.2f, %.2f | magnet %.2f' % (
-                    'HAND' if hand else 'no hand', NAMES[gesture], scope.oz, scope.ox, scope.oy, scope.mag)
+                latest['text'] = 'sending %s | %s | zoom %.2f%s | view %.2f, %.2f | magnet %.2f' % (
+                    'HAND' if hand else 'no hand', NAMES[gesture], scope.oz,
+                    ' (hand size %.2f)' % size if size is not None else '', scope.ox, scope.oy, scope.mag)
             if a.no_preview:
                 continue
             cv2.imshow('hand -> OSC', frame)

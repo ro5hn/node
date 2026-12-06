@@ -13,7 +13,7 @@ The .tox files can't use our camera directly, because they run inside NODE's Tou
 | Gesture | Does |
 |---|---|
 | Open palm, moved | Drags the slide (pan) |
-| Pinch held + hand up/down | Zooms in/out |
+| Hand closer to / further from the camera | Zooms in/out (`--zoommode pinch` brings back pinch + up/down) |
 | Fist | Magnet: the cells/ferrofluid are pulled toward your fist |
 | No hand for 10 s | Autopilot: a slow drift and zoom |
 
@@ -52,7 +52,7 @@ python3 scripts/hand_osc.py --host 127.0.0.1 --ports 7001    # local test agains
 - **Camera permission:** macOS will ask whether your terminal app can use the camera. Say yes.
 - **Preview window:** shows the landmarks, the detected gesture, and the pinch ratio, so you can tune the thresholds live.
 - **Keys:** `q` quit, `r` reset view, `m` mirror.
-- **Tuning flags:** `--pangain`, `--zoomgain`, `--ease`, `--idle`, `--pinch`, `--maxzoom`.
+- **Tuning flags:** `--pangain`, `--zoommode`, `--far`, `--near`, `--zoomgain`, `--ease`, `--idle`, `--pinch`, `--maxzoom`.
 - `--print` prints every value it sends.
 
 ## Risks to check early
