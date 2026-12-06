@@ -412,9 +412,13 @@ def onFrameStart(frame):
     if not url or time.time() - m.fetch('cloud_sent', 0) < wait:
         return
     q = ''
+    ca = op('/template/custom_content/ca')
     try:
-        ca = op('/template/custom_content/ca')
-        q = '&pal=' + ','.join('%.3f' % c.eval() for c in ca.op('palette').chans()) + '&lvl=%.3f' % ca.op('level1')[0].eval()
+        q += '&pal=' + ','.join('%.3f' % c.eval() for c in ca.op('palette').chans())
+    except Exception:
+        pass
+    try:
+        q += '&lvl=%.3f' % ca.op('level1')[0].eval()
     except Exception:
         pass
     m.store('cloud_busy', True)
