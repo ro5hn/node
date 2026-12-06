@@ -262,10 +262,35 @@ CONFIG = {
     'pal_snap': 1,            # Tune: 0 = raw camera colours everywhere
     'palettes': {'ferro': [(1.00, 0.33, 0.04), (0.04, 0.18, 0.85), (1.00, 0.74, 0.18)]},   # deep orange, cobalt, gold
     'pal_black': {'ferro': 0.3},   # share of rim blobs that are black ink in that mode
+    # cells living in the fluid: born with each ink drop, they bleed their colour into the ink
+    'cell_slots': 48,         # hard limit on cells per surface (shader loop length)
+    'cell_max_pool': 34, 'cell_max_wall': 48,   # Tune: cells alive at once
+    'cell_size': 0.05,        # Tune: typical radius in screen heights
+    'wall_cell_scale': 2.0,   # wall cells are this much bigger
+    'size_var': 0.5, 'size_min': 0.45, 'size_max': 2.2,   # spread of cell sizes
+    'grow_rate': 0.006,       # share of the remaining growth per frame
+    'repel_range': 1.45, 'repel_force': 0.00002,
+    'cell_life': 75.0,        # Tune: seconds before a cell fades out (+-30% per cell)
+    'cell_spawn': 0.006,      # ambient births per frame while the colony is sparse
+    'wall_cell_chance': 0.12, # share of wall ink drops that also bring a cell
+    'cell_emit': 0.05,        # Tune: how fast cells stain the fluid with their colour
+    'cell_alpha': 0.94,       # cell opacity over the ink
+    'breathe': 0.5, 'breathe_period': (4.0, 8.0),   # size/opacity pulse, own 4-8 s period per cell
+    'wobble': 0.6, 'wobble_speed': 0.22,            # amoeba edge movement
+    'drift': 0.5, 'drift_scale': 2.2, 'drift_speed': 0.02,
+    'magnet_pull': 0.00008, 'magnet_stretch': 0.45,  # fist magnet on the cells
+    'spike_count': 14, 'spike_len': 0.55, 'spike_sharp': 5.0,   # Ferro cells grow spikes toward the magnet
+    # wall
+    'eyepiece_on': 0,         # 1 = round eyepiece when zoomed; 0 = the zoomed view fills the whole wall
+    'wall_sim_scale': 1.5,    # wall fluid resolution vs Simres (sharper ink on the big screen)
 }
 MODES = tuple(CONFIG['bg'])
 NM = len(MODES)
 BG_GLSL = 'const vec4 EYE = vec4(%.3f, %.3f, %.4f, %.4f);\nconst vec2 PAST = vec2(%.3f, %.4f);\n' % (CONFIG['eyepiece_radius'], CONFIG['eyepiece_blur'], CONFIG['eyepiece_ca'], CONFIG['ring_width'], CONFIG['eyepiece_outside'], CONFIG['eyepiece_defocus']) + 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
+BG_GLSL += 'const float EYEON = %.1f;\nconst float CALPHA = %.3f;\nconst float MAGSTRETCH = %.3f;\nconst vec3 SPIKE = vec3(%.1f, %.3f, %.2f);\nconst vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (
+    CONFIG['eyepiece_on'], CONFIG['cell_alpha'], CONFIG['magnet_stretch'], CONFIG['spike_count'], CONFIG['spike_len'], CONFIG['spike_sharp'],
+    CONFIG['breathe_period'][0], CONFIG['breathe_period'][1], CONFIG['wobble_speed'])
+NC = CONFIG['cell_slots']
 NS = 3 * CONFIG['max_drops']      # splats in the data texture (core + 2 rims per drop)
 
 BGFN = r'''
@@ -309,9 +334,10 @@ vec3 background(int m, vec2 q){
 # texels 8 + 2k, 9 + 2k = splat k: (x, y, radius, strength) (r, g, b, impulse)
 SPLATS = r"""
 #define NS %d
+#define NC %d
 vec4 S0(int k){ return texelFetch(sTD2DInputs[DATA], ivec2(8 + 2 * k, 0), 0); }
 vec4 S1(int k){ return texelFetch(sTD2DInputs[DATA], ivec2(9 + 2 * k, 0), 0); }
-""" % NS
+""" % (NS, NC)
 
 VEL_GLSL = r"""// Fluid velocity (texels / frame): in0 = last frame's velocity, in1 = data, in2 = last frame's dye. Advect, fade, vorticity
 // confinement, ambient currents, drop splashes, magnet.
@@ -412,6 +438,15 @@ void main(){
         d += 0.25 * (vnoise(q * 40.0 + float(k) * 9.0) - 0.5);          // ragged edge
         c = mix(c, vec4(S1(k).rgb, 1.0) * uD.w, clamp(exp(-d * d * 1.6) * s0.w * dt * 0.22, 0.0, 1.0));
     }
+    for (int i = 0; i < NC; i++) {   // cells bleed their colour into the ink
+        vec4 a = texelFetch(sTD2DInputs[DATA], ivec2(4 * i, 1), 0);
+        if (a.w <= 0.01) continue;
+        vec2 dv = q - a.xy;
+        float d2 = dot(dv, dv) / (a.z * a.z);
+        if (d2 > 4.0) continue;
+        vec4 e = texelFetch(sTD2DInputs[DATA], ivec2(4 * i + 3, 1), 0);
+        c = mix(c, vec4(e.rgb, 1.0) * uD.w, clamp(exp(-d2 * 1.2) * e.w * dt, 0.0, 1.0));
+    }
     if (c.a > uD.w) c *= uD.w / c.a;
     fragColor = max(c, 0.0);
 }
@@ -422,8 +457,70 @@ SPEC_GLSL = r"""// The specimen: in0 = dye, in1 = data. Liquid shading: dye dens
 uniform vec4 uA;   // model, aspect, time
 uniform vec4 uB;   // background grain, background texture, gloss, detail
 uniform vec4 uW;   // zoom, view x, view y, wall
+uniform vec4 uC;   // breathe, wobble, spikes, cell slots
 out vec4 fragColor;
 """ + HELPERS + PAL_GLSL + BG_GLSL + BGFN + r"""
+// p = local position / radius, d = wobbled distance (1 = membrane), aa = antialias width
+vec4 cell(int m, vec2 p, float d, float ang, vec3 H, float sd, float aa){
+    vec3 ink = m == 0 ? vec3(0.90, 0.88, 0.80) : vec3(0.08, 0.07, 0.07);
+    float inside = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, d);
+    if (m == 0) {   // ink: dotted body, hatched ring, dark speckled core, ink outlines
+        vec2 vp = vor(p * 9.0 + sd * 10.0);
+        float dots = smoothstep(0.34, 0.26, vp.x);
+        vec3 body = hc(H.x, 0.75, 0.92);
+        vec3 c = mix(body * 0.7, mix(body, vec3(1.0), 0.4), dots);
+        if (d < 0.55) c = hc(H.y, 0.8, 0.8) * (0.8 + 0.2 * sin(ang * 90.0));
+        if (d < 0.36) c = mix(hc(H.z, 0.6, 0.22), hc(H.y, 0.7, 0.7), dots * 0.6);
+        float ol = max(smoothstep(2.0 * aa, 0.0, abs(d - 1.0)),
+                   max(smoothstep(1.5 * aa, 0.0, abs(d - 0.55)), smoothstep(3.0 * aa, 0.0, abs(d - 0.36))));
+        return vec4(mix(c, ink, ol), max(inside, smoothstep(2.0 * aa, 0.0, abs(d - 1.0))));
+    }
+    if (m == 1) {   // section: honeycomb, thick banded border, dense core
+        vec2 vp = vor(p * (6.0 + 6.0 * (1.0 - d)) + sd * 7.0);
+        float wall = smoothstep(0.09, 0.03, vp.y - vp.x);
+        vec3 c = mix(mix(vec3(0.97), hc(H.x, 0.25, 1.0), 0.5), hc(H.x, 0.8, 0.7), wall);
+        if (d > 0.84) c = hc(H.y, 0.85, 0.85) * (0.85 + 0.15 * sin(ang * 140.0));
+        if (d < 0.38) c = mix(hc(H.z, 0.5, 0.95), hc(H.z, 0.85, 0.45), wall);
+        return vec4(mix(c, ink, smoothstep(1.5 * aa, 0.0, abs(d - 1.0)) * 0.8), inside);
+    }
+    if (m == 2) {   // fluoro: glowing honeycomb, hot rim, dark core, halo
+        vec2 vp = vor(p * 8.0 + sd * 5.0);
+        float wall = smoothstep(0.1, 0.02, vp.y - vp.x);
+        vec3 c = mix(hc(H.x, 0.8, 0.12), hc(H.x, 0.75, 1.0), wall);
+        float rim = smoothstep(0.78, 0.9, d);
+        c = mix(c, hc(H.y, 0.9, 1.0) * (0.7 + 0.5 * vnoise(p * 30.0)), rim);
+        if (d < 0.45) c = mix(hc(H.y, 0.7, 0.15), hc(H.y, 0.85, 0.9), step(0.8, hash12(floor(p * 40.0))) * 0.8);
+        float halo = d > 1.0 ? exp(-(d - 1.0) * 10.0) * 0.6 : 0.0;
+        return vec4(d > 1.0 ? hc(H.y, 0.9, 1.0) : c, max(inside, halo));
+    }
+    if (m == 3) {   // pebble: soft gradient, inner colour blob, dark smudge, thin outline
+        vec2 o = (hash22(vec2(sd * 91.0, 3.0)) - 0.5) * 0.7;
+        float blob = smoothstep(0.75, 0.0, length(p - o));
+        vec3 c = mix(hc(H.x, 0.75, 0.95), hc(H.y, 0.8, 0.85), blob);
+        vec2 dir = normalize(hash22(vec2(sd * 13.0, 9.0)) - 0.5);
+        float sm = smoothstep(0.1, 1.0, dot(normalize(p + 1e-4), dir)) * smoothstep(0.2, 1.0, d);
+        c = mix(c, vec3(0.06), sm * 0.85);
+        float ol = smoothstep(1.5 * aa, 0.0, abs(d - 1.0));
+        float haloS = d > 1.0 ? sm * exp(-(d - 1.0) * 6.0) * 0.6 : 0.0;
+        return vec4(d > 1.0 ? vec3(0.06) : mix(c, ink, ol), max(max(inside, ol), haloS));
+    }
+    if (m == 5) {   // ferro: glossy black liquid, coloured meniscus, wet highlights
+        float rim = smoothstep(0.5, 1.0, d);
+        vec3 c = mix(vec3(0.012, 0.012, 0.018), hc(H.x, 0.9, 0.95), pow(rim, 3.0) * 0.9);
+        c += hc(H.y, 0.85, 1.0) * 0.22 * smoothstep(0.6, 0.0, length(p - vec2(0.18, -0.22)));
+        float spec = smoothstep(0.24, 0.0, length((p - vec2(-0.30, 0.36)) * vec2(1.0, 1.7)));
+        c += vec3(1.0) * spec * spec * 0.95 + vec3(1.0) * 0.5 * smoothstep(0.06, 0.0, length(p - vec2(-0.05, 0.5)));
+        c += vec3(0.55, 0.7, 1.0) * 0.3 * smoothstep(0.1, 0.0, abs(d - 0.8)) * smoothstep(-0.1, 0.7, -p.y);
+        return vec4(c, inside);
+    }
+    // watercolor: feathered bloom, darker edge, soft centre, small dark dot
+    float dd = d + 0.14 * (vnoise(p * 6.0 + sd * 20.0) - 0.5);
+    vec3 c = mix(hc(H.y, 0.6, 1.0), hc(H.x, 0.75, 0.95), smoothstep(0.15, 0.7, dd));
+    c = mix(c, hc(H.z, 0.9, 0.45), smoothstep(0.14, 0.06, dd));
+    c *= 1.0 - 0.3 * smoothstep(0.75, 1.0, dd);
+    float a = (1.0 - smoothstep(0.88, 1.0, dd)) * (0.7 + 0.3 * vnoise(p * 14.0 + sd));
+    return vec4(c, a);
+}
 void main(){
     int m = int(uA.x + 0.5);
     vec2 scr = vUV.st;
@@ -455,6 +552,44 @@ void main(){
         if (m == 2) col += ink * a * 0.5;                                       // fluoro glows
         col += vec3(1.0) * spec * uB.z + vec3(0.6, 0.75, 1.0) * 0.06 * uB.z * cov * smoothstep(0.2, 0.9, 1.0 - uv.y + 0.4 * uv.x);
     }
+    // living cells in the fluid, drawn in slide coordinates so they stay crisp when the wall zooms in
+    float spx = 1.0 / (uTDOutputInfo.res.w * nf);
+    int ncell = int(uC.w);
+    for (int i = 0; i < ncell; i++) {
+        vec4 a = texelFetch(sTD2DInputs[1], ivec2(4 * i, 1), 0);
+        if (a.w <= 0.001 || a.z <= 0.0) continue;
+        float aw = min(a.w, 1.0), gw = max(a.w - 1.0, 0.0);   // alpha above 1 = birth glow
+        vec2 dv = q - a.xy;
+        if (dot(dv, dv) > a.z * a.z * 5.0) continue;
+        vec4 h = texelFetch(sTD2DInputs[1], ivec2(4 * i + 1, 1), 0);
+        float br = sin(uA.z * 6.2832 / mix(BREATHE.x, BREATHE.y, fract(h.w * 37.7)) + h.w * 91.0);   // own period and phase
+        aw *= 1.0 - 0.10 * uC.x * (0.5 - 0.5 * br);
+        vec2 p = dv / (a.z * (1.0 + 0.07 * uC.x * br));
+        vec4 g = texelFetch(sTD2DInputs[1], ivec2(4 * i + 2, 1), 0);
+        if (g.z > 0.002) {   // stretch toward the magnet: teardrop, longer on the near side
+            float al2 = dot(p, g.xy);
+            p -= g.xy * al2 * (1.0 - 1.0 / (1.0 + MAGSTRETCH * g.z * (al2 > 0.0 ? 1.6 : 0.5)));
+        }
+        if (m == 3) p = vec2(p.x * 0.65, p.y * 1.1);
+        float ang = atan(p.y, p.x);
+        vec2 cd = vec2(cos(ang), sin(ang));
+        float tw = uA.z * WOBSPEED;
+        float nz = vnoise(cd * 1.3 + h.w * 40.0 + vec2(tw, -tw * 0.7)) + 0.5 * vnoise(cd * 2.9 + h.w * 71.0 - vec2(tw * 1.6, tw)) - 0.75;
+        float wob = 1.0 + (m == 3 ? 0.05 : 0.09) * sin(3.0 * ang + h.w * 6.28) * (1.0 - 0.5 * uC.y) + (m == 3 ? 0.14 : 0.24) * uC.y * nz;
+        if (m == 5) wob += SPIKE.y * uC.z * g.z * pow(0.5 + 0.5 * cos(SPIKE.x * ang + h.w * 6.28), SPIKE.z);
+        float dd = length(p) / wob;
+        vec4 c = cell(m, p, dd, ang, h.xyz, h.w, 1.5 * spx / a.z);
+        if (gw > 0.0) {
+            vec3 hcol = hsv2rgb(vec3(h.x, 0.75, 1.0));
+            c.rgb = m == 4 ? mix(c.rgb, c.rgb * hcol, gw * 0.6) : mix(c.rgb, c.rgb * 0.5 + hcol * 0.7, gw * 0.6);
+            float halo = gw * 0.5 * (1.0 - smoothstep(0.6, 1.4, length(p)));
+            col = m == 4 ? mix(col, col * hcol, halo) : (m == 2 ? col + hcol * halo * 0.6 : mix(col, hcol, halo * 0.6));
+        }
+        float al = c.a * aw * CALPHA;
+        if (m == 4) col = mix(col, col * c.rgb, al);
+        else if (m == 2) col = col * (1.0 - al * 0.5) + c.rgb * al;
+        else col = mix(col, c.rgb, al);
+    }
     if (uW.w < 0.5 && zoom > 1.05) {   // pools = slide: glowing ring around what the eyepiece sees
         vec2 dd = abs(scr - uW.yz) - vec2(0.5 / zoom);
         float sd = length(max(dd, 0.0)) + min(max(dd.x, dd.y), 0.0);
@@ -476,7 +611,7 @@ out vec4 fragColor;
 void main(){
     vec2 uv = vUV.st;
     float asp = uS.x;
-    float eye = uW.w * smoothstep(1.0, 1.5, uW.x);                       // eyepiece fades in with zoom (wall)
+    float eye = EYEON * uW.w * smoothstep(1.0, 1.5, uW.x);                       // eyepiece fades in with zoom (wall)
     vec2 pc = (uv - 0.5) * vec2(asp / max(uW.y, 1.0), 1.0);
     float er = length(pc) / EYE.x;                                       // 1 = eyepiece rim
     vec2 cav = normalize(pc + 1e-6) * EYE.z * er * er * eye * vec2(1.0 / asp, 1.0);
@@ -705,7 +840,7 @@ CELLS_PY = 'CFG = %r\n' % CONFIG + r"""# The slide: ink drops fall into the flui
 import numpy as np, colorsys
 NSLOT = int(CFG['max_drops'])
 SEED = {'left': int(CFG['wall_seed_drops'])}
-TEX = np.zeros((1, 64, 4), 'f4')
+TEX = np.zeros((2, max(64, 4 * int(CFG['cell_slots'])), 4), 'f4')
 STAT = {'count': 0, 'cover': 0.0, 'hint': 0.0}
 DROPS = []                                   # active drops, oldest first
 RECENT = []                                  # last landing spots, so drops spread out
@@ -720,6 +855,7 @@ def _p(n):
 
 def reset():
     DROPS.clear(); RECENT.clear()
+    calive[:] = False; cdying[:] = False; calpha[:] = 0
     SEED['left'] = int(CFG['wall_seed_drops'])
 
 def _rgb(h, rim=False):
@@ -748,6 +884,8 @@ def drop(x, y, hues, size=1.0, force=1.0):
                   'col': [_rgb(hues[0]), _rgb(hues[1], True), _rgb(hues[2], True)],
                   'age': 0.0, 'ang': rng.random() * 6.2832, 'force': CFG['drop_force'] * force})
     RECENT.append([x, y]); del RECENT[:-6]
+    if _p('Role') != 'wall' or rng.random() < CFG['wall_cell_chance']:
+        cell(x, y, hues, 0.7 + 0.3 * size, 0.6)
 
 def burst(h, x, y):
     # a new colour in the camera: a big drop of that colour lands at the matching spot on the slide
@@ -756,7 +894,128 @@ def burst(h, x, y):
         return
     pal = [op('palette')[i].eval() for i in range(5)]
     far = sorted(pal, key=lambda v: -abs((v - h + 0.5) % 1.0 - 0.5))
-    drop(min(0.92, max(0.08, x)), min(0.92, max(0.08, y)), [h, far[0], (h + 0.04) % 1.0], 0.8 + k / 16.0 * 0.6, 1.6)
+    x, y = min(0.92, max(0.08, x)), min(0.92, max(0.08, y))
+    drop(x, y, [h, far[0], (h + 0.04) % 1.0], 0.8 + k / 16.0 * 0.6, 1.6)
+    for _ in range(3):                       # a few smaller cells bloom outward around it
+        a = rng.random() * 6.2832
+        cell(x + 0.06 * np.cos(a), y + 0.06 * np.sin(a), [(h + rng.normal(0.0, 0.02)) % 1.0, far[0], h], 0.7, 1.0,
+             (0.0007 * np.cos(a), 0.0007 * np.sin(a)))
+
+# ---- cells: living cells float in the fluid and bleed their colour into the ink. TEX row 1, 4 texels per cell:
+# (x, y, radius, alpha [>1 = birth glow]) (hue1, hue2, hue3, seed) (magnet dir x, y, hold, -) (emit r, g, b, strength)
+NC = int(CFG['cell_slots'])
+cpos = np.zeros((NC, 2), 'f4'); cvel = np.zeros((NC, 2), 'f4')
+crad = np.zeros(NC, 'f4'); ctgt = np.zeros(NC, 'f4'); calpha = np.zeros(NC, 'f4')
+chue = np.zeros((NC, 3), 'f4'); cseed = np.zeros(NC, 'f4'); cage = np.zeros(NC, 'f4'); cglow = np.zeros(NC, 'f4')
+cemit = np.zeros((NC, 3), 'f4'); cmag = np.zeros(NC, 'f4'); cmdir = np.zeros((NC, 2), 'f4')
+calive = np.zeros(NC, bool); cdying = np.zeros(NC, bool)
+GAP, BOUNCE = 1.18, 0.85
+
+def _hsnap(h):
+    mode = parent().par.Model.eval()
+    pal = CFG['palettes'].get(mode) if _p('Palsnap') else None
+    if not pal:
+        return float(h) % 1.0
+    hs = [colorsys.rgb_to_hsv(*k)[0] for k in pal]
+    return hs[int(np.argmin([abs((float(h) - x + 0.5) % 1.0 - 0.5) for x in hs]))]
+
+def cell(x, y, hues, size=1.0, glow=0.0, v=(0.0, 0.0)):
+    free = np.where(~calive)[0]
+    if len(free) == 0:                       # full: the oldest cell starts to fade to make room
+        live = np.where(calive & ~cdying)[0]
+        if len(live):
+            cdying[live[np.argmax(cage[live])]] = True
+        return
+    i = free[0]
+    f = float(np.clip(np.exp(rng.normal(0.0, 0.9 * CFG['size_var'])), CFG['size_min'], CFG['size_max']))
+    ctgt[i] = CFG['cell_size'] * f * size * (CFG['wall_cell_scale'] if _p('Role') == 'wall' else 1.0)
+    crad[i] = ctgt[i] * 0.05
+    cpos[i] = (x, y); cvel[i] = v
+    chue[i] = [_hsnap(h) for h in hues]
+    cemit[i] = _rgb(hues[0])
+    cseed[i] = rng.random(); cage[i] = 0; calpha[i] = 0; cglow[i] = glow; cmag[i] = 0
+    calive[i] = True; cdying[i] = False
+
+def _cells(wall, asp, speed, pal):
+    maxn = int(CFG['cell_max_wall'] if wall else CFG['cell_max_pool'])
+    live = np.where(calive & ~cdying)[0]
+    if speed > 0 and len(live) < maxn * 0.6 and rng.random() < CFG['cell_spawn'] * speed * (6 if len(live) < 5 else 1) * (4 if wall else 1):
+        x, y = _spot(asp)
+        k = rng.permutation([0, 1, 4] if x < asp * 0.5 else [2, 3, 4]) if wall else rng.choice(5, 3, replace=False, p=W_POOL)
+        cell(x, y, [pal[k[0]], pal[k[1]], pal[k[2]]])
+        live = np.where(calive & ~cdying)[0]
+    if len(live) > maxn:
+        cdying[live[np.argsort(-cage[live])[:len(live) - maxn]]] = True
+    cdying[live[cage[live] > CFG['cell_life'] * (0.7 + 0.6 * cseed[live])]] = True
+    idx = np.where(calive)[0]
+    if len(idx):
+        P = cpos[idx].copy(); R = crad[idx].copy(); V = cvel[idx].copy()
+        t = absTime.seconds
+        flow = np.stack([np.sin(cseed[idx] * 12.9 + t * 0.03 + P[:, 1] * 2.0),
+                         np.cos(cseed[idx] * 7.3 + t * 0.025 + P[:, 0] * 2.0)], 1)
+        V = V * (1.0 - 0.015 * speed) + flow * 0.000006 * (0.3 + _p('Swirl')) * speed
+        ds, dt = CFG['drift_scale'], t * CFG['drift_speed']       # one shared current: neighbours move together
+        cur = np.stack([np.sin(P[:, 1] * ds + dt) + 0.6 * np.sin(P[:, 0] * ds * 0.7 - dt * 1.3 + 1.7),
+                        np.cos(P[:, 0] * ds - dt * 0.8) + 0.6 * np.cos(P[:, 1] * ds * 0.6 + dt * 1.1 + 4.2)], 1)
+        V += cur * 0.000008 * CFG['drift'] * speed
+        if speed > 0 and len(idx) > 1:                            # soft repulsion before contact
+            d = P[:, None, :] - P[None, :, :]
+            dist = np.linalg.norm(d, axis=2) + 1e-6
+            push = np.clip(1.0 - dist / ((R[:, None] + R[None, :]) * GAP * CFG['repel_range']), 0, None)
+            np.fill_diagonal(push, 0)
+            V += (d / dist[..., None] * push[..., None]).sum(1) * CFG['repel_force'] * speed
+        if wall:
+            V[:, 1] += 0.000003 * (0.2 + _p('Gravity')) * speed
+        if MAG['k'] > 0:                                          # fist magnet: pull, stretch, spikes (Ferro)
+            dm = np.array([MAG['x'], MAG['y']], 'f4')[None, :] - P
+            dl = np.linalg.norm(dm, axis=1) + 1e-6
+            near = np.clip(1.0 - dl / max(0.03, MAG['r'] * 1.6), 0, 1) ** 1.5
+            V += dm / dl[:, None] * (near * np.minimum(1.0, dl / (R + 1e-6)))[:, None] * CFG['magnet_pull'] * min(2.0, MAG['k']) * speed
+            cmag[idx] += (near - cmag[idx]) * 0.08
+            cmdir[idx] = dm / dl[:, None]
+        else:
+            cmag[idx] *= 0.95
+        sp = np.linalg.norm(V, axis=1, keepdims=True) + 1e-9
+        V *= np.minimum(1.0, 0.0012 / sp)
+        P += V * speed
+        gap = GAP / 0.65 if parent().par.Model.eval() == 'pebble' else GAP
+        touch = np.zeros(len(idx), bool)
+        for _ in range(3 if speed > 0 else 0):
+            d = P[:, None, :] - P[None, :, :]
+            dist = np.linalg.norm(d, axis=2) + 1e-6
+            nrm = d / dist[..., None]
+            ov = np.clip((R[:, None] + R[None, :]) * gap - dist, 0, None)
+            np.fill_diagonal(ov, 0)
+            hit = ov > 0
+            if not hit.any():
+                break
+            touch |= hit.any(1)
+            P += (nrm * ov[..., None]).sum(1) * 0.5
+            rv = ((V[:, None, :] - V[None, :, :]) * nrm).sum(2)
+            V += (nrm * np.where(hit & (rv < 0), -rv * (1.0 + BOUNCE) * 0.5, 0.0)[..., None]).sum(1)
+        lo = R * gap; hi = asp - R * gap
+        V[:, 0] = np.where(P[:, 0] < lo, np.abs(V[:, 0]) * BOUNCE, np.where(P[:, 0] > hi, -np.abs(V[:, 0]) * BOUNCE, V[:, 0]))
+        P[:, 0] = np.clip(P[:, 0], lo, np.maximum(lo, hi))
+        if wall:
+            cdying[idx[P[:, 1] - R > 1.0]] = True
+            P[:, 1] = np.maximum(P[:, 1], R * gap)
+        else:
+            hi = 1.0 - R * gap
+            V[:, 1] = np.where(P[:, 1] < lo, np.abs(V[:, 1]) * BOUNCE, np.where(P[:, 1] > hi, -np.abs(V[:, 1]) * BOUNCE, V[:, 1]))
+            P[:, 1] = np.clip(P[:, 1], lo, np.maximum(lo, hi))
+        R = np.where(touch, R * (1.0 - 0.002 * speed), R + (ctgt[idx] - R) * CFG['grow_rate'] * speed)
+        cpos[idx] = P; cvel[idx] = V; crad[idx] = R
+        cglow[idx] = np.maximum(0.0, cglow[idx] - 0.008 * speed)
+        cage[idx] += speed / 60.0
+        calpha[idx] = np.where(cdying[idx], calpha[idx] - 0.008 * speed, np.minimum(1.0, calpha[idx] + 0.02 * speed))
+        gone = idx[cdying[idx] & (calpha[idx] <= 0)]
+        calive[gone] = False; cdying[gone] = False
+    a = np.where(calive, np.clip(calpha, 0, 1), 0)
+    W = 4 * NC
+    TEX[1, 0:W:4, 0:2] = cpos; TEX[1, 0:W:4, 2] = crad; TEX[1, 0:W:4, 3] = a + np.where(a > 0, cglow, 0)
+    TEX[1, 1:W:4, 0:3] = chue; TEX[1, 1:W:4, 3] = cseed
+    TEX[1, 2:W:4, 0:2] = cmdir; TEX[1, 2:W:4, 2] = cmag
+    TEX[1, 3:W:4, 0:3] = cemit; TEX[1, 3:W:4, 3] = CFG['cell_emit'] * a
 
 SCOPE = ('Zoom', 'Viewx', 'Viewy', 'Magnetx', 'Magnety', 'Magneton', 'Handon', 'Gesture')
 
@@ -824,6 +1083,7 @@ def onFrameStart(frame):
     STAT['hint'] = float(min(1.0, max(0.0, 1.0 - (now - HINT['t'] - CFG['hint_hold']) / CFG['hint_fade'])))
     TEX[0, 0] = (MAG['x'], MAG['y'], MAG['k'], MAG['r'])
     TEX[0, 1] = (VIEW['x'], VIEW['y'], VIEW['zoom'], VIEW['on'])
+    _cells(wall, asp, speed, pal)
     STAT['count'] = len(DROPS)
     STAT['cover'] = min(1.0, 0.15 + 0.2 * len(DROPS))
     op('cells').cook(force=True)
@@ -1086,7 +1346,8 @@ for k in (1, 2):
 data = place(ca.create(td.scriptTOP, 'cells'), 5, 0)
 P(data, 'callbacks', cells_cb.name); M(data, 'format', ['rgba32float'])
 SPD = '(0.0 if %sPause else float(%sSpeed))' % (C, C)
-SW, SH = 'int(%sSimres * %s)' % (C, ASP), 'int(%sSimres)' % C
+SH = 'int(%sSimres * (%s if %s else 1.0))' % (C, CONFIG['wall_sim_scale'], ROLE)
+SW = 'int(%s * %s)' % (SH, ASP)
 zero = place(ca.create(td.constantTOP, 'fluid_zero'), 5, 2); res(zero, 8, 8); M(zero, 'format', ['rgba16float'])
 for ch in ('colorr', 'colorg', 'colorb', 'alpha'):
     P(zero, ch, 0)
@@ -1116,10 +1377,11 @@ uniforms(dy, [('uD', [ASP, SPD, '%sDyefade * (%s if %s else 1.0)' % (C, CONFIG['
 P(dfb, 'top', dy.name)
 cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, dy, data)
 P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed']); M(cg, 'inputfiltertype', ['linear']); M(cg, 'inputextenduv', ['hold'])
-res(cg, "max(1, int(op('../resolution')[0] / 2))", "max(1, int(op('../resolution')[1] / 2))")
+res(cg, "op('../resolution')[0]", "op('../resolution')[1]")   # full resolution: crisp on the big screen
 uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', 0]),
               ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Gloss', C + 'Detail']),
-              ('uW', [C + 'Zoom', C + 'Viewx', C + 'Viewy', ROLE])])
+              ('uW', [C + 'Zoom', C + 'Viewx', C + 'Viewy', ROLE]),
+              ('uC', [CONFIG['breathe'], CONFIG['wobble'], 1.0, NC])])
 bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + GLASSV)
 ds = place(ca.create(td.resolutionTOP, 'glass_small'), 7, 2); wire(ds, cg)
 res(ds, "max(1, int(op('../resolution')[0] / 8))", "max(1, int(op('../resolution')[1] / 8))")
@@ -1133,9 +1395,9 @@ uniforms(gl, [('uG', [GLASSV, C + 'Grain', 'absTime.seconds', C + 'Model.menuInd
               ('uS', [ASP, 'float(%sShowinputs.eval())' % C, 'float(%sMirror.eval())' % C]),
               ('uW', [C + 'Zoom', C + 'Eyestretch', 0, ROLE])])
 hints = []
-for i, label in enumerate(('zoom', 'move', 'magnet')):
+for i, label in enumerate(('closer: zoom', 'move', 'magnet')):
     tx = place(ca.create(td.textTOP, 'hint_text%d' % i), 7, -2 - i)
-    P(tx, 'text', label); res(tx, 440, 100); P(tx, 'fontsizex', 64); P(tx, 'bgalpha', 0)
+    P(tx, 'text', label); res(tx, 440, 100); P(tx, 'fontsizex', 50 if len(label) > 8 else 64); P(tx, 'bgalpha', 0)
     M(tx, 'alignx', ['center']); M(tx, 'aligny', ['center'])
     hints.append(tx)
 lay = place(ca.create(td.layoutTOP, 'hint_strip'), 8, -3); wire(lay, *hints)
