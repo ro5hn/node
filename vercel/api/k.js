@@ -5,6 +5,11 @@ const DEF = { Energy: 0.6, Bloom: 0.5, Frost: 0.7, Voice: 0.5 };
 const MENU = ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor'];
 const S = (globalThis.NODE_KIOSK ||= { Model: 0, ...DEF, seq: 0, last: 0, idle: true, palette: null, level: 0, seen: 0 });
 
+// one reset per idle period, timed from the last touch on any screen (laptop polls keep it running with no tab open)
+function idleReset(now) {
+  if (!S.idle && now - S.last >= 60000) { Object.assign(S, DEF); S.seq++; S.idle = true; }
+}
+
 module.exports = (req, res) => {
   const q = new URL(req.url, 'http://x').searchParams;
   const a = q.get('a');
@@ -18,9 +23,9 @@ module.exports = (req, res) => {
     else return res.status(400).json({ error: 'bad name' });
     S.seq++; S.last = now; S.idle = false;
   } else if (a === 'vreset') {
-    // one reset per idle period, timed from the last touch on any screen
-    if (!S.idle && now - S.last >= 60000) { Object.assign(S, DEF); S.seq++; S.idle = true; }
+    idleReset(now);
   } else if (a === 'poll') {
+    idleReset(now);
     const p = q.get('pal'), l = parseFloat(q.get('lvl'));
     if (p) S.palette = p.split(',').slice(0, 5).map(Number);
     if (Number.isFinite(l)) S.level = l;
