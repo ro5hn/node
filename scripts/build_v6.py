@@ -173,15 +173,37 @@ vec3 rgb2hsv2(vec3 c){
 '''
 
 
-NDI_PICK = r'''# Keeps ndi_in1 / ndi_in2 on the sources named in Ndisource1 / Ndisource2
-def _pick(n, want):
+NDI_PICK = r'''# Keeps ndi_in1 / ndi_in2 on the sources named in Ndisource1 / Ndisource2,
+# and reconnects when a stream drops or freezes (iPad locked, Wi-Fi blip, sender renamed)
+LAST = {}
+
+def _frozen(k, n):
+    s = op('small%d' % k)
+    if s is None or not n.par.active.eval() or not n.par.name.eval():
+        LAST.pop(k, None)
+        return False
+    try:
+        h = hash(s.numpyArray().tobytes())
+    except Exception:
+        return False
+    prev, cnt = LAST.get(k, (None, 0))
+    cnt = cnt + 1 if h == prev else 0
+    LAST[k] = (h, cnt)
+    return cnt >= 10                          # identical image for about 5 s
+
+def _pick(k, n, want):
     want = want.lower()
     if not want:
         return
     cur = str(n.par.name.eval())
-    if want in cur.lower() and n.width > 160:
+    names = n.par.name.menuNames
+    if _frozen(k, n):
+        n.par.name = ''                       # drop it; the next check picks it up again
+        LAST.pop(k, None)
         return
-    for mn in n.par.name.menuNames:
+    if want in cur.lower() and n.width > 160 and cur in names:
+        return
+    for mn in names:
         if want in mn.lower():
             if cur != mn:
                 n.par.name = mn
@@ -190,8 +212,8 @@ def _pick(n, want):
 def onFrameStart(frame):
     if frame % 30:
         return
-    _pick(op('ndi_in1'), parent().par.Ndisource1.eval())
-    _pick(op('ndi_in2'), parent().par.Ndisource2.eval())
+    _pick(1, op('ndi_in1'), parent().par.Ndisource1.eval())
+    _pick(2, op('ndi_in2'), parent().par.Ndisource2.eval())
     return
 '''
 
