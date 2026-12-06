@@ -241,7 +241,7 @@ function frame(t){const dt=Math.min(.1,(t-lt)/1000);lt=t;requestAnimationFrame(f
  blob(-R*.35,-R*.4,R*.55,'rgba(255,255,255,.55)',.6);g2.restore();
  cv.style.filter='blur('+(.5+f*6).toFixed(1)+'px) saturate(1.1)'}
 requestAnimationFrame(frame);
-poll();setInterval(poll,700);
+poll();setInterval(poll,1000);
 setInterval(()=>{if(Date.now()-last>60000){last=Date.now();fetch('/vreset').catch(()=>{})}},5000);
 </script></body></html>
 '''
@@ -408,7 +408,7 @@ CLOUD_EXEC = r'''import time
 def onFrameStart(frame):
     m = parent()
     url = m.par.Cloudurl.eval().strip().rstrip('/')
-    wait = 5 if m.fetch('cloud_busy', False) else 0.25
+    wait = 5 if m.fetch('cloud_busy', False) else 1.0
     if not url or time.time() - m.fetch('cloud_sent', 0) < wait:
         return
     q = ''

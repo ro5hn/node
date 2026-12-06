@@ -659,7 +659,7 @@ CLOUD_EXEC = r'''import time
 def onFrameStart(frame):
     m = parent()
     url = m.par.Cloudurl.eval().strip().rstrip('/')
-    wait = 5 if m.fetch('cloud_busy', False) else 0.25
+    wait = 5 if m.fetch('cloud_busy', False) else 1.0
     if not url or time.time() - m.fetch('cloud_sent', 0) < wait:
         return
     if url != m.fetch('cloud_url', None):  # new panel: take its whole state on first contact
