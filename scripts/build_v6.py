@@ -3,7 +3,7 @@
 #   Role wall          : 8640x2160, cells rise from the bottom in each pool stream's colours
 # Engine: camera -> 36-bin hue histogram (sat * value weighted) -> top-5 hues (palette CHOP)
 #         each cell gets 3 palette hues; volume -> spawn rate and cell size
-# Models (Look > Model): ink, section, fluoro, pebble, watercolor. Then a frosted-glass pass
+# Models (Look > Model): ink, section, fluoro, pebble, watercolor, ferro. Then a frosted-glass pass
 #   (micro-normal refraction, blur, milky haze, grain) puts the cells "behind" glass.
 #   exec(open('/Users/roshannadhani/tdmcp-bridge/build_v6.py').read())
 import td
@@ -221,7 +221,8 @@ def onValueChange(channel, sampleIndex, val, prev):
 CONFIG = {
     # background base colour per style mode (dark agar by default, watercolor keeps warm paper)
     'bg': {'ink': (0.030, 0.040, 0.070), 'section': (0.055, 0.030, 0.060), 'fluoro': (0.006, 0.008, 0.018),
-           'pebble': (0.085, 0.095, 0.110), 'watercolor': (0.950, 0.920, 0.850)},
+           'pebble': (0.085, 0.095, 0.110), 'watercolor': (0.950, 0.920, 0.850),
+           'ferro': (0.020, 0.018, 0.022)},
     'bg_grain': 0.6,      # Tune page: fine grain in the empty space
     'bg_texture': 0.7,    # Tune page: agar mottling / veins / paper fibres
     # placement and size
@@ -241,26 +242,29 @@ CONFIG = {
     'drift': 0.5,         # Tune page: slow current that carries the whole colony
     'drift_scale': 2.2, 'drift_speed': 0.02,
     # fluid dye layer under the cells (GPU advection); strength per style mode, 0 = off
-    'dye': {'ink': 0.0, 'section': 0.0, 'fluoro': 0.0, 'pebble': 0.0, 'watercolor': 0.55},
+    'dye': {'ink': 0.0, 'section': 0.0, 'fluoro': 0.0, 'pebble': 0.0, 'watercolor': 0.55, 'ferro': 1.0},
     'dye_amount': 1.0,    # Tune page: master dye strength
     'dye_emit': 0.05,     # how fast a cell stains the fluid under it
     'dye_decay': 0.006,   # share of the dye lost per frame
     'dye_flow': 1.0,      # Tune page: how fast the dye swirls
     'dye_res': 384,       # sim height in pixels
     # magnet: one invisible attractor that wanders, and snaps to a newborn cell for a few seconds
-    'magnet': {'ink': 0.0, 'section': 0.0, 'fluoro': 0.0, 'pebble': 0.0, 'watercolor': 0.0},   # strength per mode
+    'magnet': {'ink': 0.0, 'section': 0.0, 'fluoro': 0.0, 'pebble': 0.0, 'watercolor': 0.0, 'ferro': 1.0},   # strength per mode
     'magnet_amount': 1.0,     # Tune page: master strength
     'magnet_radius': 0.32,    # Tune page: reach, in screen heights
     'magnet_pull': 0.00005,   # acceleration toward the magnet at full strength
     'magnet_stretch': 0.45,   # how far a cell elongates toward the magnet (share of its radius)
     'magnet_wander': 0.05,    # wander speed
     'magnet_snap_secs': 4.0,  # how long it sits on a newborn cell
+    # ferro spikes: grow on cells the magnet holds, ease back when it leaves
+    'spike_count': 14, 'spike_len': 0.55, 'spike_sharp': 5.0,
+    'spikes': 1.0,            # Tune page: spike length multiplier
 }
 MODES = tuple(CONFIG['bg'])
 NM = len(MODES)
 def _farr(name, vals):
     return 'const float %s[%d] = float[%d](%s);\n' % (name, len(vals), len(vals), ', '.join('%.4f' % v for v in vals))
-BG_GLSL = ('const float MAGSTRETCH = %.3f;\n' % CONFIG['magnet_stretch']) + ('const vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (CONFIG['breathe_period'] + (CONFIG['wobble_speed'],))) + 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n' + _farr('DYE', [CONFIG['dye'][m] for m in MODES])
+BG_GLSL = ('const float MAGSTRETCH = %.3f;\nconst vec3 SPIKE = vec3(%.1f, %.3f, %.2f);\n' % (CONFIG['magnet_stretch'], CONFIG['spike_count'], CONFIG['spike_len'], CONFIG['spike_sharp'])) + ('const vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (CONFIG['breathe_period'] + (CONFIG['wobble_speed'],))) + 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n' + _farr('DYE', [CONFIG['dye'][m] for m in MODES])
 
 DYE_GLSL = r'''// Fluid dye: in0 = last frame's dye (feedback), in1 = cell data. Curl-noise flow advects the dye,
 // cells swirl it and stain it with their colour. rgb = premultiplied colour, a = density.
@@ -302,7 +306,7 @@ void main(){
 
 CELLS_GLSL = r'''// Cells. in0 = data texture, row 0, 4 texels per cell: (x, y, radius, alpha) (hue1, hue2, hue3, seed)
 // (magnet dir x, y, magnet hold, -) (reserved); row 1 = globals: texel 0 = magnet (x, y, strength). in1 = fluid dye.
-uniform vec4 uC;   // dye amount
+uniform vec4 uC;   // dye amount, spike length
 uniform vec4 uA;   // model (0-4), aspect, time, cell slots
 uniform vec4 uB;   // background grain, background texture, breathe, wobble
 out vec4 fragColor;
@@ -385,6 +389,15 @@ vec4 cell(int m, vec2 p, float d, float ang, vec3 H, float sd, float aa){
         float haloS = d > 1.0 ? sm * exp(-(d - 1.0) * 6.0) * 0.6 : 0.0;
         return vec4(d > 1.0 ? vec3(0.06) : mix(c, ink, ol), max(max(inside, ol), haloS));
     }
+    if (m == 5) {   // ferro: glossy black liquid, coloured meniscus, wet highlights
+        float rim = smoothstep(0.5, 1.0, d);
+        vec3 c = mix(vec3(0.012, 0.012, 0.018), hc(H.x, 0.9, 0.95), pow(rim, 3.0) * 0.9);
+        c += hc(H.y, 0.85, 1.0) * 0.22 * smoothstep(0.6, 0.0, length(p - vec2(0.18, -0.22)));
+        float spec = smoothstep(0.24, 0.0, length((p - vec2(-0.30, 0.36)) * vec2(1.0, 1.7)));
+        c += vec3(1.0) * spec * spec * 0.95 + vec3(1.0) * 0.5 * smoothstep(0.06, 0.0, length(p - vec2(-0.05, 0.5)));
+        c += vec3(0.55, 0.7, 1.0) * 0.3 * smoothstep(0.1, 0.0, abs(d - 0.8)) * smoothstep(-0.1, 0.7, -p.y);
+        return vec4(c, inside);
+    }
     // watercolor: feathered bloom, darker edge, soft centre, small dark dot
     float dd = d + 0.14 * (vnoise(p * 6.0 + sd * 20.0) - 0.5);
     vec3 c = mix(hc(H.y, 0.6, 1.0), hc(H.x, 0.75, 0.95), smoothstep(0.15, 0.7, dd));
@@ -430,6 +443,7 @@ void main(){
         float tw = uA.z * WOBSPEED;
         float nz = vnoise(cd * 1.3 + h.w * 40.0 + vec2(tw, -tw * 0.7)) + 0.5 * vnoise(cd * 2.9 + h.w * 71.0 - vec2(tw * 1.6, tw)) - 0.75;
         float wob = 1.0 + (m == 3 ? 0.05 : 0.09) * sin(3.0 * ang + h.w * 6.28) * (1.0 - 0.5 * uB.w) + (m == 3 ? 0.14 : 0.24) * uB.w * nz;
+        if (m == 5) wob += SPIKE.y * uC.y * g.z * pow(0.5 + 0.5 * cos(SPIKE.x * ang + h.w * 6.28), SPIKE.z);
         float d = length(p) / wob;
         vec4 c = cell(m, p, d, ang, h.xyz, h.w, 1.5 * px / a.z);
         if (gw > 0.0) {
@@ -459,7 +473,7 @@ void main(){
     float asp = uS.x;
     vec2 q = vec2(uv.x * asp, uv.y);
     float g = uG.x;
-    bool dark = uG.w < 3.5;   // every mode except watercolor sits on a dark base
+    bool dark = abs(uG.w - 4.0) > 0.5;   // every mode except watercolor sits on a dark base
     vec2 px = 1.0 / uTD2DInfos[1].res.zw;
     vec2 n = vec2(vnoise(q * 2.5 + 3.1), vnoise(q * 2.5 + 7.7)) - 0.5;
     n += 0.35 * (vec2(vnoise(q * 11.0), vnoise(q * 11.0 + 5.0)) - 0.5);
@@ -962,7 +976,7 @@ def onDisconnect(webClientDAT, id):
     return
 '''
 
-MODELS = ['ink', 'section', 'fluoro', 'pebble', 'watercolor']
+MODELS = list(MODES)
 ca = place(cc.create(td.baseCOMP, 'ca'), 0, 2)
 ca.color = (0.15, 0.45, 0.35)
 ip = ca.appendCustomPage('Setup')
@@ -975,7 +989,7 @@ addnum(ip, 'int', 'Oscport', 'OSC in port', int(keep.get('Oscport', 7001)), 1024
 addtog(ip, 'Mirror', 'Mirror camera', True)
 addstr(ip, 'Cloudurl', 'Kiosk panel URL (empty = off)', keep.get('Cloudurl', CLOUD_URL))
 lk = ca.appendCustomPage('Look')
-addmenu(lk, 'Model', 'Model', MODELS, ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor'],
+addmenu(lk, 'Model', 'Model', MODELS, ['%d %s' % (i + 1, m.capitalize()) for i, m in enumerate(MODES)],
         keep.get('Model') if keep.get('Model') in MODELS else 'ink')
 addnum(lk, 'float', 'Glass', 'Frosted glass', 0.55, 0, 1)
 addnum(lk, 'float', 'Wallglass', 'Wall: share of the frost', 0.3, 0, 1)
@@ -991,6 +1005,7 @@ addnum(tn, 'float', 'Dye', 'Fluid dye amount', CONFIG['dye_amount'], 0, 1)
 addnum(tn, 'float', 'Dyeflow', 'Fluid dye flow', CONFIG['dye_flow'], 0, 3)
 addnum(tn, 'float', 'Magnet', 'Magnet strength', CONFIG['magnet_amount'], 0, 2)
 addnum(tn, 'float', 'Magnetradius', 'Magnet radius', CONFIG['magnet_radius'], 0.05, 1)
+addnum(tn, 'float', 'Spikes', 'Ferro spike length', CONFIG['spikes'], 0, 2)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
@@ -1070,7 +1085,7 @@ P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed'])
 res(cg, "max(1, int(op('../resolution')[0] / 2))", "max(1, int(op('../resolution')[1] / 2))")
 uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', CONFIG['slots']]),
               ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Breathe', C + 'Wobble']),
-              ('uC', [C + 'Dye', 0, 0, 0])])
+              ('uC', [C + 'Dye', C + 'Spikes', 0, 0])])
 bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + GLASSV)
 ds = place(ca.create(td.resolutionTOP, 'glass_small'), 7, 2); wire(ds, cg)
 res(ds, "max(1, int(op('../resolution')[0] / 8))", "max(1, int(op('../resolution')[1] / 8))")

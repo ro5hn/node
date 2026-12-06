@@ -32,14 +32,14 @@ def addnum(page, kind, name, label, default, lo, hi):
 CLOUD_URL = 'https://node-kiosk.vercel.app'
 
 # ---- v6 look controls on the laptop panel (same names as on ca = OSC addresses)
-MODELS = ['ink', 'section', 'fluoro', 'pebble', 'watercolor']
+MODELS = ['ink', 'section', 'fluoro', 'pebble', 'watercolor', 'ferro']
 for pg in list(ctrl.customPages):
     if pg.name == 'Look':
         pg.destroy()
 lk = ctrl.appendCustomPage('Look')
 mp = lk.appendMenu('Model', label='Model')[0]
 mp.menuNames = MODELS
-mp.menuLabels = ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor']
+mp.menuLabels = ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor', '6 Ferro']
 mp.default = mp.val = 'ink'
 addnum(lk, 'float', 'Glass', 'Frosted glass', 0.55, 0, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
@@ -194,7 +194,7 @@ footer b{color:var(--ink);font-weight:500}
 </div>
 <script>
 const F=[['Energy','How fast they drift'],['Bloom','How big they grow'],['Frost','How thick the glass is'],['Voice','How much your voice spawns']];
-const SUB=['Drawn ink, ringed eyes','Microscope cross-section','Fluorescent glow','Smooth pebbles','Soft watercolour blooms'];
+const SUB=['Drawn ink, ringed eyes','Microscope cross-section','Fluorescent glow','Smooth pebbles','Soft watercolour blooms','Black magnetic liquid'];
 let S=null,pend={},tm=null,last=Date.now(),drag=null;
 const $=s=>document.querySelector(s);
 function send(n,v){last=Date.now();pend[n]=v;if(!tm)tm=setTimeout(()=>{tm=null;const q=pend;pend={};for(const k in q)fetch('/vset?name='+k+'&value='+q[k]).catch(()=>{})},60)}

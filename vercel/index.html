@@ -54,7 +54,7 @@ footer b{color:var(--ink);font-weight:500}
 </div>
 <script>
 const F=[['Energy','How fast they drift'],['Bloom','How big they grow'],['Frost','How thick the glass is'],['Voice','How much your voice spawns']];
-const SUB=['Drawn ink, ringed eyes','Microscope cross-section','Fluorescent glow','Smooth pebbles','Soft watercolour blooms'];
+const SUB=['Drawn ink, ringed eyes','Microscope cross-section','Fluorescent glow','Smooth pebbles','Soft watercolour blooms','Black magnetic liquid'];
 let S=null,pend={},tm=null,last=Date.now(),drag=null;
 const $=s=>document.querySelector(s);
 function send(n,v){last=Date.now();pend[n]=v;if(!tm)tm=setTimeout(()=>{tm=null;const q=pend;pend={};for(const k in q)fetch('/vset?name='+k+'&value='+q[k]).catch(()=>{})},60)}

@@ -4,7 +4,7 @@
 //   hash "k": Model/Energy/Bloom/Frost/Voice, seq, f_<field> (seq of its last write), last, idle
 //   key "tele": {palette, level, seen}
 const DEF = { Energy: 0.6, Bloom: 0.5, Frost: 0.7, Voice: 0.5 };
-const MENU = ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor'];
+const MENU = ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor', '6 Ferro'];
 const FIELDS = ['Model', ...Object.keys(DEF)];
 
 const VSET = `local s = redis.call('HINCRBY', KEYS[1], 'seq', 1)
