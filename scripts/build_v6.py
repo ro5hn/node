@@ -1380,7 +1380,7 @@ P(dfb, 'top', dy.name)
 cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, dy, data)
 P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed']); M(cg, 'inputfiltertype', ['linear']); M(cg, 'inputextenduv', ['hold'])
 res(cg, "op('../resolution')[0]", "op('../resolution')[1]")   # full resolution: crisp on the big screen
-uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, "op('cells_exec').module.CLK[0]", 0]),
+uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, "op('cells_exec').module.CLK[0] + 0 * absTime.frame", 0]),
               ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Gloss', C + 'Detail']),
               ('uW', [C + 'Zoom', C + 'Viewx', C + 'Viewy', ROLE]),
               ('uC', [CONFIG['breathe'], CONFIG['wobble'], 1.0, NC])])
