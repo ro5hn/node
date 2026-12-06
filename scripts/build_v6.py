@@ -298,7 +298,7 @@ void main(){
     vec4 c = texture(sTD2DInputs[0], st);
     vec4 nb = 0.25 * (texture(sTD2DInputs[0], st + vec2(px.x, 0.0)) + texture(sTD2DInputs[0], st - vec2(px.x, 0.0))
                     + texture(sTD2DInputs[0], st + vec2(0.0, px.y)) + texture(sTD2DInputs[0], st - vec2(0.0, px.y)));
-    c = mix(c, nb, 0.12) * (1.0 - uE.x * uE.z);
+    c = mix(c, nb, 0.12 * min(uE.z, 1.0)) * (1.0 - uE.x * uE.z);   // frozen while paused
     if (acc.a > 0.0) c = mix(c, vec4(acc.rgb / acc.a, 1.0), clamp(acc.a, 0.0, 1.0) * uD.z * uE.z);
     fragColor = max(c, 0.0);
 }
