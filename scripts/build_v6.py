@@ -309,13 +309,14 @@ CONFIG = {
     # wall
     'eyepiece_on': 0,         # 1 = round eyepiece when zoomed; 0 = the zoomed view fills the whole wall
     'wall_sim_scale': 1.5,    # wall fluid resolution vs Simres (sharper ink on the big screen)
+    'zoom_gain': 2.5,         # Tune: hand zoom is amplified this much on the wall view (and the pool ring)
 }
 MODES = tuple(CONFIG['bg'])
 NM = len(MODES)
 BG_GLSL = 'const vec4 EYE = vec4(%.3f, %.3f, %.4f, %.4f);\nconst vec2 PAST = vec2(%.3f, %.4f);\n' % (CONFIG['eyepiece_radius'], CONFIG['eyepiece_blur'], CONFIG['eyepiece_ca'], CONFIG['ring_width'], CONFIG['eyepiece_outside'], CONFIG['eyepiece_defocus']) + 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
-BG_GLSL += 'const float EYEON = %.1f;\nconst float CALPHA = %.3f;\nconst float MAGSTRETCH = %.3f;\nconst vec3 SPIKE = vec3(%.1f, %.3f, %.2f);\nconst vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (
+BG_GLSL += 'const float EYEON = %.1f;\nconst float CALPHA = %.3f;\nconst float MAGSTRETCH = %.3f;\nconst vec3 SPIKE = vec3(%.1f, %.3f, %.2f);\nconst vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\nconst float ZOOMGAIN = %.2f;\n' % (
     CONFIG['eyepiece_on'], CONFIG['cell_alpha'], CONFIG['magnet_stretch'], CONFIG['spike_count'], CONFIG['spike_len'], CONFIG['spike_sharp'],
-    CONFIG['breathe_period'][0], CONFIG['breathe_period'][1], CONFIG['wobble_speed'])
+    CONFIG['breathe_period'][0], CONFIG['breathe_period'][1], CONFIG['wobble_speed'], CONFIG['zoom_gain'])
 NC = CONFIG['cell_slots']
 NS = 3 * CONFIG['max_drops']      # splats in the data texture (core + 2 rims per drop)
 
@@ -550,9 +551,10 @@ vec4 cell(int m, vec2 p, float d, float ang, vec3 H, float sd, float aa){
 void main(){
     int m = int(uA.x + 0.5);
     vec2 scr = vUV.st;
-    float zoom = clamp(uW.x, 1.0, 8.0);
+    float zoom = clamp(1.0 + (uW.x - 1.0) * ZOOMGAIN, 1.0, 8.0);
+    vec2 vc = clamp(uW.yz, vec2(0.5 / zoom), vec2(1.0 - 0.5 / zoom));   // view window stays on the slide
     // wall = eyepiece: look at view +- 0.5 / zoom of the slide; shading is still done per screen pixel
-    vec2 uv = uW.w > 0.5 ? clamp(uW.yz + (scr - 0.5) / zoom, 0.0, 1.0) : scr;
+    vec2 uv = uW.w > 0.5 ? vc + (scr - 0.5) / zoom : scr;
     vec2 q = vec2(uv.x * uA.y, uv.y);
     vec2 px = 1.0 / uTD2DInfos[0].res.zw;
     float nf = uW.w > 0.5 ? zoom : 1.0;      // detail noise stays fine on screen when zoomed in
@@ -617,7 +619,7 @@ void main(){
         else col = mix(col, c.rgb, al);
     }
     if (uW.w < 0.5 && zoom > 1.05) {   // pools = slide: glowing ring around what the eyepiece sees
-        vec2 dd = abs(scr - uW.yz) - vec2(0.5 / zoom);
+        vec2 dd = abs(scr - vc) - vec2(0.5 / zoom);
         float sd = length(max(dd, 0.0)) + min(max(dd.x, dd.y), 0.0);
         float ring = smoothstep(EYE.w, EYE.w * 0.3, abs(sd)) + 0.35 * exp(-abs(sd) * 70.0);
         col += vec3(0.75, 0.95, 1.0) * ring * smoothstep(1.05, 1.3, zoom) * (0.85 + 0.15 * sin(uA.z * 2.0));
