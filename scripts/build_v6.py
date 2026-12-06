@@ -828,6 +828,7 @@ lk = ca.appendCustomPage('Look')
 addmenu(lk, 'Model', 'Model', MODELS, ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor'],
         keep.get('Model') if keep.get('Model') in MODELS else 'ink')
 addnum(lk, 'float', 'Glass', 'Frosted glass', 0.55, 0, 1)
+addnum(lk, 'float', 'Wallglass', 'Wall: share of the frost', 0.3, 0, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
@@ -838,6 +839,7 @@ ca.par.Showinputs.default = ca.par.Showinputs.val = False
 C = 'parent().par.'
 ROLE = "(1 if %sRole.eval() == 'wall' else 0)" % C
 ASP = "(4.0 if %sRole.eval() == 'wall' else 1.0)" % C
+GLASSV = "(%sGlass * (%sWallglass if %sRole.eval() == 'wall' else 1.0))" % (C, C, C)   # the wall keeps cells crisp
 
 def cdat(name, text, x, y, optype=td.textDAT):
     d = place(ca.create(optype, name), x, y)
@@ -893,16 +895,16 @@ cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, data)
 P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed'])
 res(cg, "max(1, int(op('../resolution')[0] / 2))", "max(1, int(op('../resolution')[1] / 2))")
 uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', 96])])
-bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + C + 'Glass')
+bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + GLASSV)
 ds = place(ca.create(td.resolutionTOP, 'glass_small'), 7, 2); wire(ds, cg)
 res(ds, "max(1, int(op('../resolution')[0] / 8))", "max(1, int(op('../resolution')[1] / 8))")
-bw = place(ca.create(td.blurTOP, 'glass_wide'), 7, 3); wire(bw, ds); P(bw, 'size', expr='3 + 40 * ' + C + 'Glass')
+bw = place(ca.create(td.blurTOP, 'glass_wide'), 7, 3); wire(bw, ds); P(bw, 'size', expr='3 + 40 * ' + GLASSV)
 for b in (bl, bw):
     M(b, 'extend', ['mirror'])
 gl = place(ca.create(td.glslTOP, 'glass'), 8, 0); wire(gl, cg, bl, bw)
 P(gl, 'pixeldat', glass_frag.name); M(gl, 'format', ['rgba8fixed']); M(gl, 'inputfiltertype', ['linear']); M(gl, 'inputextenduv', ['mirror'])
 res(gl, "op('../resolution')[0]", "op('../resolution')[1]")
-uniforms(gl, [('uG', [C + 'Glass', C + 'Grain', 'absTime.seconds', C + 'Model.menuIndex']),
+uniforms(gl, [('uG', [GLASSV, C + 'Grain', 'absTime.seconds', C + 'Model.menuIndex']),
               ('uS', [ASP, 'float(%sShowinputs.eval())' % C, 'float(%sMirror.eval())' % C])])
 pr = place(ca.create(td.glslTOP, 'proof'), 8, -1); wire(pr, gl, cams[0])
 P(pr, 'pixeldat', proof_frag.name); M(pr, 'format', ['rgba8fixed'])
