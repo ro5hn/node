@@ -93,9 +93,11 @@ if not hasattr(m.par, 'Enginehost'):
     addstr(setup, 'Enginehost', 'Engine IP (OSC out)', '127.0.0.1')
 if not hasattr(m.par, 'Engineport'):
     addnum(setup, 'int', 'Engineport', 'Engine OSC port', 7001, 1024, 65535)
+if not hasattr(m.par, 'Engineport2'):
+    addnum(setup, 'int', 'Engineport2', 'Engine OSC port (pool 2)', 7002, 1024, 65535)
 
 for n in ('ndi_test', 'ndi_in_test', 'andi_test', 'engine_test',
-          'cam_ndi', 'ndi_out', 'ctrl_params', 'osc_out'):
+          'cam_ndi', 'ndi_out', 'ctrl_params', 'osc_out', 'osc_out2'):
     if m.op(n) is not None:
         m.op(n).destroy()
 
@@ -117,6 +119,10 @@ osc_out = place(m.create(td.oscoutCHOP, 'osc_out'), 2, -1)
 wire(osc_out, ctrl_params)
 P(osc_out, 'netaddress', expr='parent().par.Enginehost')
 P(osc_out, 'port', expr='parent().par.Engineport')
+osc_out2 = place(m.create(td.oscoutCHOP, 'osc_out2'), 2, -2)   # pool 2 .tox listens on its own port
+wire(osc_out2, ctrl_params)
+P(osc_out2, 'netaddress', expr='parent().par.Enginehost')
+P(osc_out2, 'port', expr='parent().par.Engineport2')
 
 # ============================================================ engine (.tox) side
 T = op('/template')
@@ -267,7 +273,7 @@ try:
 except Exception as e:
     WARN.append('connect ca -> custom_content/out1: %s' % e)
 
-print('[ndi] laptop: ndi_out "%s" + osc_out -> %s:%d' % (m.par.Ndiname.eval(), m.par.Enginehost.eval(), m.par.Engineport.eval()))
+print('[ndi] laptop: ndi_out "%s" + osc_out -> %s:%d, %d' % (m.par.Ndiname.eval(), m.par.Enginehost.eval(), m.par.Engineport.eval(), m.par.Engineport2.eval()))
 print('[ndi] engine side built at', ca.path)
 print('[ndi] %d warnings' % len(WARN))
 for w in WARN:

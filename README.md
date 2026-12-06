@@ -13,10 +13,10 @@ The two LED pools are petri dishes of living matter. The central touchscreen is 
 ## How it works
 
 ```
- laptop / iPads                                NODE playback machine (TouchEngine)
+ iPad 1 + iPad 2                               NODE playback machine (TouchEngine)
  ─────────────                                 ───────────────────────────────────
- camera + mic ── NDI "RO5H_CA_CAM" ──────────▶ ca/ndi_in1, ndi_in2 (+ Audio NDI)
- god-mode panel ─ OSC  → <engine IP>:7001 ───▶ ca/osc_in → ca's parameters
+ iPad 1 camera + mic ── NDI ──────────────────▶ pool 1 NDI input (+ Audio NDI)
+ iPad 2 camera + mic ── NDI ──────────────────▶ pool 2 NDI input (+ Audio NDI)
                                                        │
                                 world (1280×640, 4×2 units) – Gray-Scott RD + advection
                                 ┌──────────────── wall (y 1..2) ────────────────┐
@@ -96,14 +96,50 @@ The scripts were written against TouchDesigner 2025.32460 (macOS, Non-Commercial
 
 The laptop rig also listens on port 7000 for TouchOSC. Values there are 0–1 and get mapped to each parameter's range.
 
+## Smoke test (iPhone NDI → TD → pools + wall)
+
+1. iPhone: install an NDI camera app (e.g. *NDI HX Camera*), join the same Wi-Fi as the laptop, start streaming with mic on. Note the source name and the phone's IP.
+2. Mac Terminal: `bash scripts/smoke_net.sh <iphone_ip> [engine_ip]` — subnet, ping, mDNS NDI discovery, NDI TCP ports.
+3. TD Textport (with `node_mvp.toe` open):
+   `SMOKE = {'source': '<part of iPhone NDI name>', 'sender_ip': '<iphone_ip>'}; exec(open('<abs path>/scripts/smoke_test.py').read())`
+   Talk into the phone for ~6 s. It prints PASS/FAIL per link and saves `cam1/2.png`, `out_pool1/pool2/wall/atlas.png` and `smoke_report.txt` to `~/node_smoke`.
+   Note: `source` overwrites *Ndisource1/2* on `ca`; pool exports use separate iPad sources.
+
+## v5: one .tox per surface (pools + wall)
+
+`scripts/build_v5.py` builds `/template/custom_content/ca` with a *Role* menu (`pool1` / `pool2` / `wall`). `scripts/export_tox.py` saves all three files to `~/Downloads` (current exports are in `tox/`):
+
+| File | Size | NDI in | NDI out | OSC |
+|---|---|---|---|---|
+| `node_bio_pool1.tox` | 1600×1600 | `iPad 1` NDI (video + audio) | `NODE_POOL1` (800×800) | 7001 |
+| `node_bio_pool2.tox` | 1600×1600 | `iPad 2` NDI (video + audio) | `NODE_POOL2` (800×800) | 7002 |
+| `node_bio_wall.tox` | 8640×2160 | `NODE_POOL1`, `NODE_POOL2` | – | 7003 |
+
+Transformation engine:
+- **Colours:** the camera is shrunk to 64×36 and a GLSL pass builds a 36-bin hue histogram, each pixel weighted by saturation × value. `palette_exec` smooths it, picks the 3 strongest peaks at least 40° apart and eases the `palette` CHOP towards them. Each colony carries a palette position (B channel); bright camera pixels seed colonies in the nearest palette colour.
+- **Mic:** loudness above a 25 s room baseline drives drop rate, size and force; steady room music is subtracted. Low/high bands map voice tone to palette luminance and cell shape, while fast transients spawn drops and pulse cells.
+- Pools send voice, tone and cumulative hit counts to the wall over OSC at 30 Hz (`Audiohost` / `Audioport`, defaults `127.0.0.1:7003`); the wall uses max voice and voice-weighted tone.
+- **Look:** Gray-Scott field (maze regime) rendered as bump-lit tubes (normal from the V gradient, diffuse + specular), rim light at the membrane edge, a dark tinted background, an energy glow, then a 1/6-res blur added back as bloom (*Glow*).
+- **Wall:** each pool's stream enters along its half of the bottom edge, rises with *Gravity* and swirls with large curl-noise vortices. Its palette is pool 1's top hue, pool 2's top hue (forced complementary if they match) and their mix.
+
+Rebuild + export: `exec(open('<abs path>/scripts/build_v5.py').read())`, then `exec(open('<abs path>/scripts/export_tox.py').read())`. The laptop rig sends controls to 7001 and 7002 (`osc_out` / `osc_out2`); the wall has no live control yet.
+
+## v6: single cells behind frosted glass + kiosk
+
+- `scripts/build_v6.py` replaces the v5 labyrinth with single cells. Same roles, sizes, NDI and OSC ports as v5.
+- Colours: the camera's top 5 hues. Volume sets spawn rate and cell size.
+- *Look → Model* picks one of 5 looks: ink, section, fluoro, pebble, watercolor. *Glass* and *Grain* control the frosted-glass pass (refraction, blur, haze, grain).
+- `vercel/` hosts the visitor kiosk with a species picker, four visitor faders plus Zoom, and a microscope pad (drag to pan, pinch or Zoom to look closer, hold to attract). Long-press the NODE logo for god mode; each .tox polls every 0.5 s.
+- Each pool reads its own iPad over NDI (`iPad 1` / `iPad 2` by default; set in *NDI source 1 contains*).
+
 ## Known gaps / next steps
 
-- **How NODE loads the .tox.** If it's loaded once per surface, each instance runs its own world, and `auto` can't tell pool 1 from pool 2. Options: upload one .tox per surface with *Surface* set, or ask NODE to accept a single `atlas` output.
+- **Wall .tox.** Not exported yet. Each .tox runs its own world, so the pools don't feed the wall across files yet.
 - **Not built yet:**
-  - Using voice pitch (only volume is used now)
+  - Tune tone bands and hit sensitivity against real iPad voices
   - Species chosen from the camera's dominant colors
   - Touchscreen control of filter and reverb on the drone
-- **iPads.** The final version will use iPads as NDI sources and a touch control panel.
+- **iPads.** Each pool reads its own iPad over NDI (`iPad 1` / `iPad 2` by default; set in *NDI source 1 contains*).
 - **Audio feedback.** If the mics can hear the room speakers, the drone will trigger nutrient bursts on its own. Keep *Volume* low.
 
 ## Dev note: tdmcp bridge
