@@ -312,6 +312,7 @@ void main(){
     for (int i = 0; i < n; i++) {
         vec4 a = texelFetch(sTD2DInputs[0], ivec2(2 * i, 0), 0);
         if (a.w <= 0.001 || a.z <= 0.0) continue;
+        float aw = min(a.w, 1.0), gw = max(a.w - 1.0, 0.0);   // alpha above 1 = burst glow
         vec2 dv = q - a.xy;
         if (dot(dv, dv) > a.z * a.z * 2.0) continue;
         vec4 h = texelFetch(sTD2DInputs[0], ivec2(2 * i + 1, 0), 0);
@@ -321,7 +322,13 @@ void main(){
         float wob = 1.0 + (m == 3 ? 0.03 : 0.06) * sin(3.0 * ang + h.w * 6.28) + 0.04 * sin(5.0 * ang + h.w * 17.0 + uA.z * 0.4);
         float d = length(p) / wob;
         vec4 c = cell(m, p, d, ang, h.xyz, h.w, 1.5 * px / a.z);
-        float al = c.a * a.w;
+        if (gw > 0.0) {
+            vec3 hc = hsv2rgb(vec3(h.x, 0.75, 1.0));
+            c.rgb = m == 4 ? mix(c.rgb, c.rgb * hc, gw * 0.6) : mix(c.rgb, c.rgb * 0.5 + hc * 0.7, gw * 0.6);
+            float halo = gw * 0.5 * (1.0 - smoothstep(0.6, 1.4, length(p)));
+            col = m == 4 ? mix(col, col * hc, halo) : (m == 2 ? col + hc * halo * 0.6 : mix(col, hc, halo * 0.6));
+        }
+        float al = c.a * aw;
         if (m == 4) col = mix(col, col * c.rgb, al);
         else if (m == 2) col = col * (1.0 - al * 0.5) + c.rgb * al;
         else col = mix(col, c.rgb, al);
@@ -521,7 +528,7 @@ N = 96
 rng = np.random.default_rng()
 pos = np.zeros((N, 2), 'f4'); vel = np.zeros((N, 2), 'f4')
 rad = np.zeros(N, 'f4'); tgt = np.zeros(N, 'f4'); alpha = np.zeros(N, 'f4')
-hue = np.zeros((N, 3), 'f4'); seed = np.zeros(N, 'f4'); age = np.zeros(N, 'f4')
+hue = np.zeros((N, 3), 'f4'); seed = np.zeros(N, 'f4'); age = np.zeros(N, 'f4'); glow = np.zeros(N, 'f4')
 alive = np.zeros(N, bool); dying = np.zeros(N, bool)
 TEX = np.zeros((1, 2 * N, 4), 'f4')
 STAT = {'count': 0, 'cover': 0.0}
@@ -558,7 +565,7 @@ def _spawn(wall, asp, side, pal, level):
     else:
         k = rng.choice(5, 3, replace=False, p=W_POOL)
     hue[i] = [pal[k[0]], pal[k[1]], pal[k[2]]]
-    seed[i] = rng.random(); age[i] = 0; alpha[i] = 0
+    seed[i] = rng.random(); age[i] = 0; alpha[i] = 0; glow[i] = 0
     alive[i] = True; dying[i] = False
 
 def burst(h, x, y):
@@ -567,13 +574,13 @@ def burst(h, x, y):
     if _p('Role') == 'wall' or k <= 0 or _p('Pause') or _p('Speed') <= 0:
         return
     for i in np.where(~alive)[0][:k]:
-        a = rng.random() * 6.2832; r = 0.02 + 0.08 * np.sqrt(rng.random())
+        a = rng.random() * 6.2832; r = 0.03 + 0.12 * np.sqrt(rng.random())
         pos[i] = [min(0.95, max(0.05, x + r * np.cos(a))), min(0.95, max(0.05, y + r * np.sin(a)))]
         vel[i] = [0.0007 * np.cos(a), 0.0007 * np.sin(a)]
-        tgt[i] = _p('Cellsize') * (0.6 + 0.5 * rng.random())
-        rad[i] = tgt[i] * 0.3
+        tgt[i] = _p('Cellsize') * (0.8 + 0.6 * rng.random())
+        rad[i] = tgt[i] * 0.5
         hue[i] = (h + rng.normal(0.0, 0.02, 3)) % 1.0
-        seed[i] = rng.random(); age[i] = 0; alpha[i] = 0.3
+        seed[i] = rng.random(); age[i] = 0; alpha[i] = 0.3; glow[i] = 1.0
         alive[i] = True; dying[i] = False
 
 def onFrameStart(frame):
@@ -642,11 +649,18 @@ def onFrameStart(frame):
             P[:, 1] = np.clip(P[:, 1], lo, np.maximum(lo, hi))
         R = np.where(touch, R * (1.0 - 0.002 * speed), R + (tgt[idx] - R) * 0.01 * speed)
         pos[idx] = P; vel[idx] = V; rad[idx] = R
+        old = idx[age[idx] > 6.0]            # colour tide: settled cells drift to the nearest current camera hue
+        if len(old) and speed > 0:
+            d = (np.array(pal, 'f4')[None, None, :] - hue[old][:, :, None] + 0.5) % 1.0 - 0.5
+            near = np.take_along_axis(d, np.abs(d).argmin(2)[..., None], 2)[..., 0]
+            hue[old] = (hue[old] + near * 0.004 * speed) % 1.0
+        glow[idx] = np.maximum(0.0, glow[idx] - 0.006 * speed)
         age[idx] += speed / 60.0
         alpha[idx] = np.where(dying[idx], alpha[idx] - 0.01 * speed, np.minimum(1.0, alpha[idx] + 0.02 * speed))
         gone = idx[dying[idx] & (alpha[idx] <= 0)]
         alive[gone] = False; dying[gone] = False
     a = np.where(alive, np.clip(alpha, 0, 1), 0)
+    a = a + np.where(a > 0, glow, 0)
     TEX[0, 0::2, 0] = pos[:, 0]; TEX[0, 0::2, 1] = pos[:, 1]; TEX[0, 0::2, 2] = rad; TEX[0, 0::2, 3] = a
     TEX[0, 1::2, 0:3] = hue; TEX[0, 1::2, 3] = seed
     STAT['count'] = int(alive.sum())
@@ -760,7 +774,7 @@ def onFrameStart(frame):
 CLOUD_CB = r'''import json
 VIS = {'Energy': [('Speed', 0.3, 1.0), ('Swirl', 0.2, 0.8), ('Gravity', 0.3, 0.8)],
        'Bloom': [('Cellsize', 0.07, 0.16), ('Cellcount', 24, 56)],
-       'Frost': [('Glass', 0.45, 0.95), ('Grain', 0.3, 0.7)],
+       'Frost': [('Glass', 0.15, 0.75), ('Grain', 0.3, 0.7)],
        'Voice': [('Audioseed', 0.3, 1.0), ('Audiogain', 4.0, 16.0)]}
 
 def apply(name, value):
@@ -814,11 +828,11 @@ addstr(ip, 'Cloudurl', 'Kiosk panel URL (empty = off)', keep.get('Cloudurl', CLO
 lk = ca.appendCustomPage('Look')
 addmenu(lk, 'Model', 'Model', MODELS, ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor'],
         keep.get('Model') if keep.get('Model') in MODELS else 'ink')
-addnum(lk, 'float', 'Glass', 'Frosted glass', 0.8, 0, 1)
+addnum(lk, 'float', 'Glass', 'Frosted glass', 0.55, 0, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
-addnum(lk, 'int', 'Burst', 'Colour burst cells (0 = off)', 10, 0, 24)
+addnum(lk, 'int', 'Burst', 'Colour burst cells (0 = off)', 16, 0, 24)
 add_controls(ca)
 ca.par.Showinputs.default = ca.par.Showinputs.val = False
 

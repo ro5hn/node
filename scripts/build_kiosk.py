@@ -41,7 +41,7 @@ mp = lk.appendMenu('Model', label='Model')[0]
 mp.menuNames = MODELS
 mp.menuLabels = ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor']
 mp.default = mp.val = 'ink'
-addnum(lk, 'float', 'Glass', 'Frosted glass', 0.8, 0, 1)
+addnum(lk, 'float', 'Glass', 'Frosted glass', 0.55, 0, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
@@ -272,7 +272,7 @@ def _state():
 # Visitor faders: 0..1 mapped onto safe ranges of several controls
 VIS = {'Energy': [('Speed', 0.3, 1.0), ('Swirl', 0.2, 0.8), ('Gravity', 0.3, 0.8)],
        'Bloom': [('Cellsize', 0.07, 0.16), ('Cellcount', 24, 56)],
-       'Frost': [('Glass', 0.45, 0.95), ('Grain', 0.3, 0.7)],
+       'Frost': [('Glass', 0.15, 0.75), ('Grain', 0.3, 0.7)],
        'Voice': [('Audioseed', 0.3, 1.0), ('Audiogain', 4.0, 16.0)]}
 VDEF = {'Energy': 0.6, 'Bloom': 0.5, 'Frost': 0.7, 'Voice': 0.5}
 
