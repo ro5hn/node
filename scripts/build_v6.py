@@ -186,10 +186,14 @@ def _frozen(k, n):
         h = hash(s.numpyArray().tobytes())
     except Exception:
         return False
-    prev, cnt = LAST.get(k, (None, 0))
-    cnt = cnt + 1 if h == prev else 0
-    LAST[k] = (h, cnt)
-    return cnt >= 10                          # identical image for about 5 s
+    prev, cnt, tried = LAST.get(k, (None, 0, False))
+    if h != prev:
+        cnt, tried = 0, False
+    else:
+        cnt += 1
+    hit = cnt >= 10 and not tried             # identical image for about 5 s; one retry per still period
+    LAST[k] = (h, cnt, tried or hit)
+    return hit
 
 def _pick(k, n, want):
     want = want.lower()
@@ -199,7 +203,6 @@ def _pick(k, n, want):
     names = n.par.name.menuNames
     if _frozen(k, n):
         n.par.name = ''                       # drop it; the next check picks it up again
-        LAST.pop(k, None)
         return
     if want in cur.lower() and n.width > 160 and cur in names:
         return
