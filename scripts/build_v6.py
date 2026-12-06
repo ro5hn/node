@@ -396,8 +396,66 @@ void main(){
 '''
 
 # ---------------------------------------------------------------- python DATs
-PALETTE = r'''# Top-5 hues of the camera (pool) or 2 + 2 from each pool stream (wall) -> palette CHOP, smoothed
+PALETTE = r'''# Top-5 hues of the camera (pool) or 2 + 2 from each pool stream (wall) -> palette CHOP, smoothed.
+# Pools also fire a colour burst when a new strong hue appears in the camera, at its spot in the frame.
+import numpy as np
 DEFAULT = (0.58, 0.02, 0.12, 0.80, 0.45)
+NEAR, FORGET, HOLD, COOLDOWN = 0.07, 20.0, 3, 5.0
+KNOWN = []                        # [hue, last seen] of every hue seen in the last FORGET s
+ST = {'armed': False, 'cand': None, 'n': 0, 'last': -1e9}
+
+def hdist(a, b):
+    return abs((a - b + 0.5) % 1.0 - 0.5)
+
+def detect(pk, now):
+    # a top-3 hue unlike anything seen recently, held for HOLD checks, at most once per COOLDOWN
+    new = next((h for h in pk[:3] if all(hdist(h, k[0]) > NEAR for k in KNOWN)), None)
+    for h in pk:
+        k = next((k for k in KNOWN if hdist(h, k[0]) <= NEAR), None)
+        if k is None:
+            if ST['armed']:
+                continue          # not "known" until it fires (or the first look)
+            KNOWN.append([h, now])
+        else:
+            k[1] = now
+    KNOWN[:] = [k for k in KNOWN if now - k[1] < FORGET]
+    if not ST['armed']:
+        ST['armed'] = bool(pk)
+        return None
+    if new is None:
+        ST['cand'], ST['n'] = None, 0
+        return None
+    ST['n'] = ST['n'] + 1 if ST['cand'] is not None and hdist(new, ST['cand']) < NEAR else 1
+    ST['cand'] = new
+    if ST['n'] < HOLD or now - ST['last'] < COOLDOWN:
+        return None               # still settling, or wait out the cooldown while it stays new
+    KNOWN.append([new, now])
+    ST['cand'], ST['n'], ST['last'] = None, 0, now
+    return new
+
+def locate(h):
+    # centroid of camera pixels with that hue -> pool uv (camera is fitted into the square, mirrored like the proof)
+    try:
+        a = op('small1').numpyArray()[..., :3]
+    except Exception:
+        return 0.5, 0.5
+    mx = a.max(2); d = mx - a.min(2) + 1e-6
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    hh = np.where(mx == r, ((g - b) / d) % 6.0, np.where(mx == g, (b - r) / d + 2.0, (r - g) / d + 4.0)) / 6.0
+    m = (np.abs((hh - h + 0.5) % 1.0 - 0.5) < 0.05) & (d > 0.15)
+    if m.sum() < 3:
+        return 0.5, 0.5
+    ys, xs = np.nonzero(m)
+    u = (xs.mean() + 0.5) / a.shape[1]; v = (ys.mean() + 0.5) / a.shape[0]
+    cam = op('ndi_in1')
+    ar = cam.height / max(1, cam.width)
+    if ar <= 1.0:
+        v = 0.5 + (v - 0.5) * ar
+    else:
+        u = 0.5 + (u - 0.5) / ar
+    if parent().par.Mirror.eval():
+        u = 1.0 - u
+    return u, v
 
 def peaks(top, k=5, sep=3):
     try:
@@ -442,7 +500,11 @@ def onFrameStart(frame):
             p2 = [(h + 0.45) % 1.0 for h in p2]
         tgt = [p1[0], p1[1], p2[0], p2[1], hmix(p1[0], p2[0], 0.5)]
     else:
-        tgt = fill(peaks(op('hist1')) if has1 else [], 5, DEFAULT)
+        pk = peaks(op('hist1')) if has1 else []
+        tgt = fill(pk, 5, DEFAULT)
+        h = detect(pk, absTime.seconds) if has1 else None
+        if h is not None:
+            op('cells_exec').module.burst(h, *locate(h))
     pal = op('palette')
     for i, t in enumerate(tgt):
         p = getattr(pal.par, 'const%dvalue' % i)
@@ -495,6 +557,21 @@ def _spawn(wall, asp, side, pal, level):
     hue[i] = [pal[k[0]], pal[k[1]], pal[k[2]]]
     seed[i] = rng.random(); age[i] = 0; alpha[i] = 0
     alive[i] = True; dying[i] = False
+
+def burst(h, x, y):
+    # a cluster of new cells in the camera's new colour, blooming outward from (x, y)
+    k = int(_p('Burst'))
+    if _p('Role') == 'wall' or k <= 0 or _p('Pause'):
+        return
+    for i in np.where(~alive)[0][:k]:
+        a = rng.random() * 6.2832; r = 0.02 + 0.08 * np.sqrt(rng.random())
+        pos[i] = [min(0.95, max(0.05, x + r * np.cos(a))), min(0.95, max(0.05, y + r * np.sin(a)))]
+        vel[i] = [0.0007 * np.cos(a), 0.0007 * np.sin(a)]
+        tgt[i] = _p('Cellsize') * (0.6 + 0.5 * rng.random())
+        rad[i] = tgt[i] * 0.3
+        hue[i] = (h + rng.normal(0.0, 0.02, 3)) % 1.0
+        seed[i] = rng.random(); age[i] = 0; alpha[i] = 0.3
+        alive[i] = True; dying[i] = False
 
 def onFrameStart(frame):
     wall = _p('Role') == 'wall'
@@ -738,6 +815,7 @@ addnum(lk, 'float', 'Glass', 'Frosted glass', 0.8, 0, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
+addnum(lk, 'int', 'Burst', 'Colour burst cells (0 = off)', 10, 0, 24)
 add_controls(ca)
 ca.par.Showinputs.default = ca.par.Showinputs.val = False
 
