@@ -71,7 +71,7 @@ function draw(){
  document.querySelectorAll('.modes button').forEach((b,i)=>b.classList.toggle('on',S.Model.v==i));$('#name').textContent=nm(S.Model.v);
  for(const [k] of F){const e=$('#s_'+k);const t=S[k];e.querySelector('.f').style.width=(t*100)+'%';e.querySelector('.k').style.left=(t*100)+'%';e.querySelector('.v').textContent=Math.round(t*100)}
  const P=S.palette||[];if(P.length>1)$('#prev').style.background='linear-gradient(160deg,'+hsl(P[0],45,93)+','+hsl(P[1],35,86)+')'}
-async function poll(){try{const j=await (await fetch('/vstate')).json();const first=!S;
+async function poll(){try{const j=await (await fetch('/vstate')).json();if(!j.Model)return;const first=!S;
   if(S){for(const k in j)if(pend[k]===undefined&&drag!==k&&!(k=='Model'&&Date.now()-last<1500))S[k]=j[k]}else S=j;
   if(first)build();draw()}catch(e){}}
 // live preview cell: palette colours, sliders drive swirl (Energy), size (Bloom), blur (Frost), pulse (Voice)
