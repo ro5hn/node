@@ -234,13 +234,23 @@ CONFIG = {
     'max_density': 1.0,       # Tune: cap on dye density
     'gloss': 0.7,             # Tune: wet specular highlights
     'detail': 0.6,            # Tune: fine detail added on top of the simulation
+    'frost_scale': 0.35,      # Tune: how much of the panel's Frost reaches the glass pass (the liquid stays sharp)
     # ink drops
     'drop_size': 0.085,       # radius of a drop in screen heights (x the panel's Cell size / 0.11)
     'drop_frames': 55,        # how long a drop keeps injecting ink
     'drop_force': 2.2,        # splash impulse
     'drop_rate': 0.0025,      # ambient drops per frame at silence (x Audioseed, x Max cells / 40)
     'drop_rate_audio': 0.10,  # extra drops per frame at full volume
-    'max_drops': 4,           # drops injecting at once
+    'max_drops': 6,           # drops injecting at once
+    # microscope (hand control over OSC, see HAND_CONTROL.md)
+    'magnet_force': 1.2,      # Tune: pull of the fist magnet on the fluid
+    'magnet_radius': 0.22,    # Tune: reach of the magnet in screen heights
+    'eyepiece_radius': 0.47,  # eyepiece circle radius in screen heights (wall)
+    'eyepiece_stretch': 1.0,  # Tune: 1 = circle, up to 4 = oval that fills the 4:1 wall
+    'eyepiece_blur': 0.85,    # depth-of-field blur at the rim
+    'eyepiece_ca': 0.004,     # chromatic aberration at the rim
+    'ring_width': 0.004,      # view ring on the pools
+    'hint_hold': 3.0, 'hint_fade': 1.5,   # seconds the wall hint stays, then fades, after the hand leaves
     # palette snapping: ink colours snap to the nearest colour of the mode's curated palette
     'pal_snap': 1,            # Tune: 0 = raw camera colours everywhere
     'palettes': {'ferro': [(1.00, 0.33, 0.04), (0.04, 0.18, 0.85), (1.00, 0.74, 0.18)]},   # deep orange, cobalt, gold
@@ -248,7 +258,7 @@ CONFIG = {
 }
 MODES = tuple(CONFIG['bg'])
 NM = len(MODES)
-BG_GLSL = 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
+BG_GLSL = 'const vec4 EYE = vec4(%.3f, %.3f, %.4f, %.4f);\n' % (CONFIG['eyepiece_radius'], CONFIG['eyepiece_blur'], CONFIG['eyepiece_ca'], CONFIG['ring_width']) + 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
 NS = 3 * CONFIG['max_drops']      # splats in the data texture (core + 2 rims per drop)
 
 BGFN = r'''
@@ -403,20 +413,25 @@ SPEC_GLSL = r"""// The specimen: in0 = dye, in1 = data. Liquid shading: dye dens
 // wet highlights and a darker meniscus; thin ink is translucent.
 uniform vec4 uA;   // model, aspect, time
 uniform vec4 uB;   // background grain, background texture, gloss, detail
+uniform vec4 uW;   // zoom, view x, view y, wall
 out vec4 fragColor;
 """ + HELPERS + PAL_GLSL + BG_GLSL + BGFN + r"""
 void main(){
     int m = int(uA.x + 0.5);
-    vec2 uv = vUV.st;
+    vec2 scr = vUV.st;
+    float zoom = clamp(uW.x, 1.0, 8.0);
+    // wall = eyepiece: look at view +- 0.5 / zoom of the slide; shading is still done per screen pixel
+    vec2 uv = uW.w > 0.5 ? clamp(uW.yz + (scr - 0.5) / zoom, 0.0, 1.0) : scr;
     vec2 q = vec2(uv.x * uA.y, uv.y);
     vec2 px = 1.0 / uTD2DInfos[0].res.zw;
-    vec2 wuv = uv + (vec2(vnoise(q * 110.0 + uA.z * 0.05), vnoise(q * 110.0 + 31.0 - uA.z * 0.04)) - 0.5) * px * 1.2 * uB.w;
+    float nf = uW.w > 0.5 ? zoom : 1.0;      // detail noise stays fine on screen when zoomed in
+    vec2 wuv = uv + (vec2(vnoise(q * 110.0 * nf + uA.z * 0.05), vnoise(q * 110.0 * nf + 31.0 - uA.z * 0.04)) - 0.5) * px * 1.2 * uB.w;
     vec4 d = texture(sTD2DInputs[0], wuv);
     float a = clamp(d.a, 0.0, 1.0);
     vec3 ink = d.rgb / max(d.a, 1e-3);
     float hx = texture(sTD2DInputs[0], wuv + vec2(px.x, 0.0)).a - texture(sTD2DInputs[0], wuv - vec2(px.x, 0.0)).a;
     float hy = texture(sTD2DInputs[0], wuv + vec2(0.0, px.y)).a - texture(sTD2DInputs[0], wuv - vec2(0.0, px.y)).a;
-    float fine = (vnoise(q * 260.0) - 0.5) * 0.02 * uB.w * a;
+    float fine = (vnoise(q * 260.0 * nf) - 0.5) * 0.02 * uB.w * a;
     vec3 n = normalize(vec3(-(hx + fine) * 5.0, -(hy - fine) * 5.0, 1.0));
     vec3 H = normalize(normalize(vec3(-0.45, 0.55, 0.7)) + vec3(0.0, 0.0, 1.0));
     float cov = smoothstep(0.06, 0.55, a);
@@ -432,6 +447,12 @@ void main(){
         if (m == 2) col += ink * a * 0.5;                                       // fluoro glows
         col += vec3(1.0) * spec * uB.z + vec3(0.6, 0.75, 1.0) * 0.06 * uB.z * cov * smoothstep(0.2, 0.9, 1.0 - uv.y + 0.4 * uv.x);
     }
+    if (uW.w < 0.5 && zoom > 1.05) {   // pools = slide: glowing ring around what the eyepiece sees
+        vec2 dd = abs(scr - uW.yz) - vec2(0.5 / zoom);
+        float sd = length(max(dd, 0.0)) + min(max(dd.x, dd.y), 0.0);
+        float ring = smoothstep(EYE.w, EYE.w * 0.3, abs(sd)) + 0.35 * exp(-abs(sd) * 70.0);
+        col += vec3(0.75, 0.95, 1.0) * ring * smoothstep(1.05, 1.3, zoom) * (0.85 + 0.15 * sin(uA.z * 2.0));
+    }
     fragColor = TDOutputSwizzle(vec4(clamp(col, 0.0, 1.0), 1.0));
 }
 """
@@ -441,11 +462,16 @@ GLASS = r'''// Frosted glass in front of the cells: in0 = cells, in1 = soft blur
 // golden-angle tap pattern (etched grain), slight RGB dispersion, a milky veil and fine film grain.
 uniform vec4 uG;   // glass, grain, time, model
 uniform vec4 uS;   // aspect, show inputs, mirror
+uniform vec4 uW;   // zoom, eyepiece stretch, -, wall
 out vec4 fragColor;
-''' + HELPERS + r'''
+''' + HELPERS + BG_GLSL + r'''
 void main(){
     vec2 uv = vUV.st;
     float asp = uS.x;
+    float eye = uW.w * smoothstep(1.0, 1.5, uW.x);                       // eyepiece fades in with zoom (wall)
+    vec2 pc = (uv - 0.5) * vec2(asp / max(uW.y, 1.0), 1.0);
+    float er = length(pc) / EYE.x;                                       // 1 = eyepiece rim
+    vec2 cav = normalize(pc + 1e-6) * EYE.z * er * er * eye * vec2(1.0 / asp, 1.0);
     vec2 q = vec2(uv.x * asp, uv.y);
     float g = uG.x;
     bool dark = abs(uG.w - 4.0) > 0.5;   // every mode except watercolor sits on a dark base
@@ -465,9 +491,10 @@ void main(){
     }
     soft /= 8.0;
     vec3 wide = texture(sTD2DInputs[2], uv + off * 1.6).rgb;
-    vec3 sharp = texture(sTD2DInputs[0], uv + off * 0.3).rgb;
+    vec3 sharp = vec3(texture(sTD2DInputs[0], uv + off * 0.3 + cav).r, texture(sTD2DInputs[0], uv + off * 0.3).g, texture(sTD2DInputs[0], uv + off * 0.3 - cav).b);
     vec3 c = mix(sharp, soft, smoothstep(0.0, 0.45, g));
     c = mix(c, wide, 0.85 * smoothstep(0.15, 0.9, g));
+    c = mix(c, mix(soft, wide, 0.6), eye * EYE.y * smoothstep(0.45, 1.0, er));   // shallow depth of field at the rim
     float lum = dot(c, vec3(0.299, 0.587, 0.114));
     c = max(mix(vec3(lum), c, 1.0 + 0.55 * g), 0.0);
     vec2 e = (uv - 0.5) * vec2(1.0, 1.0);
@@ -478,23 +505,56 @@ void main(){
     float film = hash12(gl_FragCoord.xy + fract(uG.z * 7.0) * 1000.0) + hash12(gl_FragCoord.xy * 1.37 + fract(uG.z * 3.0) * 500.0) - 1.0;
     float etch = hash12(floor(gl_FragCoord.xy * 0.75)) - 0.5;
     c += (0.65 * film + 0.35 * etch) * uG.y * 0.14 * mix(0.6, 1.0, lum);
+    c *= mix(1.0, (1.0 - 0.45 * er * er) * (1.0 - smoothstep(0.97, 1.0, er)), eye);   // lens vignette, black outside
     fragColor = TDOutputSwizzle(vec4(clamp(c, 0.0, 1.0), 1.0));
 }
 '''
 
-PROOF = r'''// Camera proof thumbnail over the glass (Show inputs): in0 = glass, in1 = input 1
+PROOF = r'''// Final pass: camera proof thumbnail (Show inputs) and the hand-control hint (wall).
+// in0 = glass, in1 = input 1, in2 = hint captions (3 side by side)
 uniform vec4 uS;   // aspect, show inputs, mirror
+uniform vec4 uH;   // hint alpha, gesture (1 palm, 2 pinch, 3 fist), wall
 out vec4 fragColor;
 ''' + HELPERS + r'''
+float disc(vec2 p, vec2 c, float r, float aa){ return 1.0 - smoothstep(r - aa, r + aa, length(p - c)); }
+float ring(vec2 p, float r, float w, float aa){ return 1.0 - smoothstep(w - aa, w + aa, abs(length(p) - r)); }
+float icon(int k, vec2 p, float aa){
+    if (k == 0) {          // pinch = zoom: two fingertips meeting inside a lens
+        return max(ring(p, 0.62, 0.035, aa), max(disc(p, vec2(-0.16, -0.12), 0.15, aa), disc(p, vec2(0.16, 0.12), 0.15, aa)));
+    }
+    if (k == 1) {          // palm = move: pad with four fingers and a thumb
+        float f = disc(p, vec2(0.0, -0.18), 0.34, aa);
+        for (int i = 0; i < 4; i++) f = max(f, disc(p, vec2(-0.33 + 0.22 * float(i), 0.34 + 0.06 * (1.5 - abs(float(i) - 1.5))), 0.105, aa));
+        return max(f, disc(p, vec2(-0.5, -0.02), 0.11, aa));
+    }
+    float a = atan(p.y, p.x);   // fist = magnet: solid fist with field lines
+    return max(disc(p, vec2(0.0), 0.36, aa), max(ring(p, 0.52, 0.025, aa), ring(p, 0.68, 0.02, aa)) * step(0.3, abs(sin(a * 3.0))));
+}
 void main(){
     vec3 c = texture(sTD2DInputs[0], vUV.st).rgb;
+    vec2 res = uTDOutputInfo.res.zw;
     if (uS.y > 0.5) {
-        vec2 res = uTDOutputInfo.res.zw;
         float Q = res.y * 0.18;
         vec2 t = (gl_FragCoord.xy - vec2(20.0, res.y - Q - 20.0)) / vec2(Q * 1.8, Q);
         if (t.x >= 0.0 && t.y >= 0.0 && t.x <= 1.0 && t.y <= 1.0) {
             vec3 cm = fitCam(t, vec2(Q * 1.8, Q), uTD2DInfos[1].res.zw, uS.z);
             c = cm.z > 0.5 ? texture(sTD2DInputs[1], cm.xy).rgb : vec3(0.05);
+        }
+    }
+    if (uH.z > 0.5 && uH.x > 0.003) {
+        float U = res.y * 0.075;                                   // one hint cell is 2.2 U wide, 1.6 U high
+        vec2 o = (gl_FragCoord.xy - vec2(res.y * 0.04)) / U;
+        int k = int(floor(o.x / 2.2));
+        if (o.x >= 0.0 && k < 3 && o.y >= 0.0 && o.y <= 1.6) {
+            vec2 cell = vec2(o.x - 2.2 * float(k), o.y);
+            int g = int(uH.y + 0.5);
+            bool on = (k == 0 && g == 2) || (k == 1 && g == 1) || (k == 2 && g == 3);
+            float ic = icon(k, (cell - vec2(1.1, 1.05)) / 0.5, 1.5 / (U * 0.5));
+            vec2 tuv = vec2(cell.x / 2.2, cell.y / 0.5);
+            float tx = 0.0;
+            if (tuv.y >= 0.0 && tuv.y <= 1.0) tx = texture(sTD2DInputs[2], vec2((float(k) + tuv.x) / 3.0, tuv.y)).r;
+            float m = max(ic, tx * 0.9) * uH.x * (on ? 1.0 : 0.45);
+            c = mix(c, on ? vec3(0.80, 1.0, 0.35) : vec3(1.0), m);
         }
     }
     fragColor = TDOutputSwizzle(vec4(c, 1.0));
@@ -626,11 +686,12 @@ CELLS_PY = 'CFG = %r\n' % CONFIG + r"""# The slide: ink drops fall into the flui
 import numpy as np, colorsys
 NSLOT = int(CFG['max_drops'])
 TEX = np.zeros((1, 64, 4), 'f4')
-STAT = {'count': 0, 'cover': 0.0}
+STAT = {'count': 0, 'cover': 0.0, 'hint': 0.0}
 DROPS = []                                   # active drops, oldest first
 RECENT = []                                  # last landing spots, so drops spread out
 MAG = {'x': 0.5, 'y': 0.5, 'k': 0.0, 'r': 0.3}
 VIEW = {'x': 0.5, 'y': 0.5, 'zoom': 1.0, 'on': 0.0}
+HINT = {'t': -1e9}
 rng = np.random.default_rng()
 W_POOL = np.array([0.34, 0.24, 0.18, 0.13, 0.11])
 
@@ -676,7 +737,23 @@ def burst(h, x, y):
     far = sorted(pal, key=lambda v: -abs((v - h + 0.5) % 1.0 - 0.5))
     drop(min(0.92, max(0.08, x)), min(0.92, max(0.08, y)), [h, far[0], (h + 0.04) % 1.0], 0.8 + k / 16.0 * 0.6, 1.6)
 
+SCOPE = ('Zoom', 'Viewx', 'Viewy', 'Magnetx', 'Magnety', 'Magneton', 'Handon', 'Gesture')
+
+def _scope():
+    # hand-control values straight from the OSC channels every frame: osc_exec only sees changes, so a value
+    # that never changes after its first message (hand already up when the script starts) would be missed
+    o = op('osc_in')
+    for n in SCOPE:
+        c = o.chan(n.lower()) or o.chan('/' + n.lower())
+        if c is None:
+            continue
+        p = getattr(parent().par, n)
+        v = (c.eval() > 0.5) if p.isToggle else c.eval()
+        if p.eval() != v:
+            p.val = v
+
 def onFrameStart(frame):
+    _scope()
     wall = _p('Role') == 'wall'
     asp = 4.0 if wall else 1.0
     speed = 0.0 if _p('Pause') else _p('Speed')
@@ -684,7 +761,7 @@ def onFrameStart(frame):
     level = 0.0 if wall or not l.numChans else float(min(1.0, max(0.0, l[0].eval())))
     pal = [op('palette')[i].eval() for i in range(5)]
     rate = _p('Audioseed') * (CFG['drop_rate'] + CFG['drop_rate_audio'] * level) * _p('Cellcount') / 40.0
-    if speed > 0 and len(DROPS) < NSLOT and rng.random() < rate * speed * (asp if wall else 1.0):
+    if speed > 0 and len(DROPS) < NSLOT and rng.random() < rate * speed * (asp * 2.5 if wall else 1.0):
         k = rng.choice(5, 3, replace=False, p=W_POOL)
         x, y = _spot(asp)
         drop(x, y, [pal[k[0]], pal[k[1]], pal[k[2]]], 0.6 + 0.9 * level + 0.3 * rng.random(), 0.7 + level)
@@ -705,6 +782,13 @@ def onFrameStart(frame):
             rr = d['r'] * (0.35 + 0.8 * f)
             TEX[0, b + 2 * i] = (d['x'] + np.cos(a) * rr, d['y'] + np.sin(a) * rr, d['r'] * 0.5, st * 0.85)
             TEX[0, b + 2 * i + 1] = (*d['col'][i], 0.0)
+    on = float(_p('Magneton'))                      # fist magnet from the hand-control script (already eased)
+    MAG.update(x=float(_p('Magnetx')) * asp, y=float(_p('Magnety')), r=float(_p('Magnetradius')),
+               k=on * float(_p('Magnetforce')) if on > 0.05 and speed > 0 else 0.0)
+    now = absTime.seconds
+    if _p('Handon'):
+        HINT['t'] = now
+    STAT['hint'] = float(min(1.0, max(0.0, 1.0 - (now - HINT['t'] - CFG['hint_hold']) / CFG['hint_fade'])))
     TEX[0, 0] = (MAG['x'], MAG['y'], MAG['k'], MAG['r'])
     TEX[0, 1] = (VIEW['x'], VIEW['y'], VIEW['zoom'], VIEW['on'])
     STAT['count'] = len(DROPS)
@@ -890,6 +974,19 @@ addnum(tn, 'float', 'Maxdensity', 'Max dye density', CONFIG['max_density'], 0.2,
 addnum(tn, 'float', 'Gloss', 'Wet gloss', CONFIG['gloss'], 0, 1)
 addnum(tn, 'float', 'Detail', 'Fine detail', CONFIG['detail'], 0, 1)
 addnum(tn, 'int', 'Palsnap', 'Snap ink to curated palette (0/1)', CONFIG['pal_snap'], 0, 1)
+addnum(tn, 'float', 'Frostscale', 'Frost scale', CONFIG['frost_scale'], 0, 1)
+addnum(tn, 'float', 'Magnetforce', 'Magnet force', CONFIG['magnet_force'], 0, 10)
+addnum(tn, 'float', 'Magnetradius', 'Magnet radius', CONFIG['magnet_radius'], 0.03, 1)
+addnum(tn, 'float', 'Eyestretch', 'Eyepiece stretch (1 = circle)', CONFIG['eyepiece_stretch'], 1, 4)
+sc = ca.appendCustomPage('Scope')      # driven over OSC by scripts/hand_osc.py (already smoothed there)
+addnum(sc, 'float', 'Zoom', 'Zoom', 1.0, 1, 6)
+addnum(sc, 'float', 'Viewx', 'View X', 0.5, 0, 1)
+addnum(sc, 'float', 'Viewy', 'View Y', 0.5, 0, 1)
+addnum(sc, 'float', 'Magnetx', 'Magnet X', 0.5, 0, 1)
+addnum(sc, 'float', 'Magnety', 'Magnet Y', 0.5, 0, 1)
+addnum(sc, 'float', 'Magneton', 'Magnet on', 0.0, 0, 1)
+addtog(sc, 'Handon', 'Hand tracked', False)
+addnum(sc, 'int', 'Gesture', 'Gesture (0 none, 1 palm, 2 pinch, 3 fist)', 0, 0, 3)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Ink drop rate (40 = normal)', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Ink drop size', 0.11, 0.02, 0.3)
@@ -900,7 +997,7 @@ ca.par.Showinputs.default = ca.par.Showinputs.val = False
 C = 'parent().par.'
 ROLE = "(1 if %sRole.eval() == 'wall' else 0)" % C
 ASP = "(4.0 if %sRole.eval() == 'wall' else 1.0)" % C
-GLASSV = "(%sGlass * (%sWallglass if %sRole.eval() == 'wall' else 1.0))" % (C, C, C)   # the wall keeps cells crisp
+GLASSV = "(%sGlass * %sFrostscale * (%sWallglass if %sRole.eval() == 'wall' else 1.0))" % (C, C, C, C)   # the wall keeps cells crisp
 
 def cdat(name, text, x, y, optype=td.textDAT):
     d = place(ca.create(optype, name), x, y)
@@ -988,7 +1085,8 @@ cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, dy, data)
 P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed']); M(cg, 'inputfiltertype', ['linear']); M(cg, 'inputextenduv', ['hold'])
 res(cg, "max(1, int(op('../resolution')[0] / 2))", "max(1, int(op('../resolution')[1] / 2))")
 uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', 0]),
-              ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Gloss', C + 'Detail'])])
+              ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Gloss', C + 'Detail']),
+              ('uW', [C + 'Zoom', C + 'Viewx', C + 'Viewy', ROLE])])
 bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + GLASSV)
 ds = place(ca.create(td.resolutionTOP, 'glass_small'), 7, 2); wire(ds, cg)
 res(ds, "max(1, int(op('../resolution')[0] / 8))", "max(1, int(op('../resolution')[1] / 8))")
@@ -999,11 +1097,21 @@ gl = place(ca.create(td.glslTOP, 'glass'), 8, 0); wire(gl, cg, bl, bw)
 P(gl, 'pixeldat', glass_frag.name); M(gl, 'format', ['rgba8fixed']); M(gl, 'inputfiltertype', ['linear']); M(gl, 'inputextenduv', ['mirror'])
 res(gl, "op('../resolution')[0]", "op('../resolution')[1]")
 uniforms(gl, [('uG', [GLASSV, C + 'Grain', 'absTime.seconds', C + 'Model.menuIndex']),
-              ('uS', [ASP, 'float(%sShowinputs.eval())' % C, 'float(%sMirror.eval())' % C])])
-pr = place(ca.create(td.glslTOP, 'proof'), 8, -1); wire(pr, gl, cams[0])
+              ('uS', [ASP, 'float(%sShowinputs.eval())' % C, 'float(%sMirror.eval())' % C]),
+              ('uW', [C + 'Zoom', C + 'Eyestretch', 0, ROLE])])
+hints = []
+for i, label in enumerate(('zoom', 'move', 'magnet')):
+    tx = place(ca.create(td.textTOP, 'hint_text%d' % i), 7, -2 - i)
+    P(tx, 'text', label); res(tx, 440, 100); P(tx, 'fontsizex', 64); P(tx, 'bgalpha', 0)
+    M(tx, 'alignx', ['center']); M(tx, 'aligny', ['center'])
+    hints.append(tx)
+lay = place(ca.create(td.layoutTOP, 'hint_strip'), 8, -3); wire(lay, *hints)
+M(lay, 'align', ['horizlr']); res(lay, 1320, 100)
+pr = place(ca.create(td.glslTOP, 'proof'), 8, -1); wire(pr, gl, cams[0], lay)
 P(pr, 'pixeldat', proof_frag.name); M(pr, 'format', ['rgba8fixed'])
 res(pr, "op('../resolution')[0]", "op('../resolution')[1]")
-uniforms(pr, [('uS', [ASP, 'float(%sShowinputs.eval())' % C, 'float(%sMirror.eval())' % C])])
+uniforms(pr, [('uS', [ASP, 'float(%sShowinputs.eval())' % C, 'float(%sMirror.eval())' % C]),
+              ('uH', ["op('cells_exec').module.STAT.get('hint', 0.0) + 0 * absTime.frame", C + 'Gesture', ROLE, 0])])
 out_top = place(ca.create(td.outTOP, 'out1'), 9, 0); wire(out_top, pr)
 
 nsm = place(ca.create(td.resolutionTOP, 'ndi_small'), 9, 1); wire(nsm, pr); res(nsm, 800, 800)
