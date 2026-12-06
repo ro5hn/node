@@ -13,10 +13,10 @@ The two LED pools are petri dishes of living matter. The central touchscreen is 
 ## How it works
 
 ```
- laptop / iPads                                NODE playback machine (TouchEngine)
+ iPad 1 + iPad 2                               NODE playback machine (TouchEngine)
  ─────────────                                 ───────────────────────────────────
- camera + mic ── NDI "RO5H_CA_CAM" ──────────▶ ca/ndi_in1, ndi_in2 (+ Audio NDI)
- god-mode panel ─ OSC  → <engine IP>:7001 ───▶ ca/osc_in → ca's parameters
+ iPad 1 camera + mic ── NDI ──────────────────▶ pool 1 NDI input (+ Audio NDI)
+ iPad 2 camera + mic ── NDI ──────────────────▶ pool 2 NDI input (+ Audio NDI)
                                                        │
                                 world (1280×640, 4×2 units) – Gray-Scott RD + advection
                                 ┌──────────────── wall (y 1..2) ────────────────┐
@@ -103,7 +103,7 @@ The laptop rig also listens on port 7000 for TouchOSC. Values there are 0–1 an
 3. TD Textport (with `node_mvp.toe` open):
    `SMOKE = {'source': '<part of iPhone NDI name>', 'sender_ip': '<iphone_ip>'}; exec(open('<abs path>/scripts/smoke_test.py').read())`
    Talk into the phone for ~6 s. It prints PASS/FAIL per link and saves `cam1/2.png`, `out_pool1/pool2/wall/atlas.png` and `smoke_report.txt` to `~/node_smoke`.
-   Note: `source` overwrites *Ndisource1/2* on `ca` (one phone feeds both pools).
+   Note: `source` overwrites *Ndisource1/2* on `ca`; pool exports use separate iPad sources.
 
 ## v5: one .tox per surface (pools + wall)
 
@@ -111,8 +111,8 @@ The laptop rig also listens on port 7000 for TouchOSC. Values there are 0–1 an
 
 | File | Size | NDI in | NDI out | OSC |
 |---|---|---|---|---|
-| `node_bio_pool1.tox` | 1600×1600 | `roshan laptop` NDI (video + audio) | `NODE_POOL1` (800×800) | 7001 |
-| `node_bio_pool2.tox` | 1600×1600 | `roshan laptop` NDI (video + audio) | `NODE_POOL2` (800×800) | 7002 |
+| `node_bio_pool1.tox` | 1600×1600 | `iPad 1` NDI (video + audio) | `NODE_POOL1` (800×800) | 7001 |
+| `node_bio_pool2.tox` | 1600×1600 | `iPad 2` NDI (video + audio) | `NODE_POOL2` (800×800) | 7002 |
 | `node_bio_wall.tox` | 8640×2160 | `NODE_POOL1`, `NODE_POOL2` | – | 7003 |
 
 Transformation engine:
@@ -129,6 +129,7 @@ Rebuild + export: `exec(open('<abs path>/scripts/build_v5.py').read())`, then `e
 - Colours: the camera's top 5 hues. Volume sets spawn rate and cell size.
 - *Look → Model* picks one of 5 looks: ink, section, fluoro, pebble, watercolor. *Glass* and *Grain* control the frosted-glass pass (refraction, blur, haze, grain).
 - `scripts/build_kiosk.py` (run on the laptop rig) serves the god-mode page at `http://<laptop IP>:9090/` for any touchscreen or iPad browser. The page sets `/node_mvp/controls`, which `osc_out` / `osc_out2` / `osc_out3` send to pool 1 (7001), pool 2 (7002) and the wall (7003) at *Enginehost*. No auth, like OSC: LAN only.
+- Each pool reads its own iPad over NDI (`iPad 1` / `iPad 2` by default; set in *NDI source 1 contains*).
 
 ## Known gaps / next steps
 
@@ -137,7 +138,7 @@ Rebuild + export: `exec(open('<abs path>/scripts/build_v5.py').read())`, then `e
   - Using voice pitch (only volume is used now)
   - Species chosen from the camera's dominant colors
   - Touchscreen control of filter and reverb on the drone
-- **iPads.** The final version will use iPads as NDI sources and a touch control panel.
+- **iPads.** Each pool reads its own iPad over NDI (`iPad 1` / `iPad 2` by default; set in *NDI source 1 contains*).
 - **Audio feedback.** If the mics can hear the room speakers, the drone will trigger nutrient bursts on its own. Keep *Volume* low.
 
 ## Dev note: tdmcp bridge
