@@ -909,8 +909,9 @@ def reset():
     DROPS.clear(); RECENT.clear()
     calive[:] = False; cdying[:] = False; calpha[:] = 0; ctone[:] = 0.5
     SEED['left'] = int(CFG['wall_seed_drops'])
+    pool_hits = tuple(int(_p('Pool%dhits' % i)) for i in (1, 2)) if _p('Role') == 'wall' else (0, 0)
     AUD.update(base=0.0, tone=0.5, pulse=0.0, cooldown=0.0, hits=0,
-               env=0.0, sent=-1e9, pool_hits=(0, 0), external_hit=False)
+               env=0.0, sent=-1e9, pool_hits=pool_hits, external_hit=False)
 
 def _rgb(h, rim=False):
     # camera hue -> ink colour, snapped to the mode's curated palette when Palsnap is on
