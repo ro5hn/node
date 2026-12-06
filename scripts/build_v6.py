@@ -245,7 +245,14 @@ CONFIG = {
     # microscope (hand control over OSC, see HAND_CONTROL.md)
     'magnet_force': 1.2,      # Tune: pull of the fist magnet on the fluid
     'magnet_radius': 0.22,    # Tune: reach of the magnet in screen heights
-    'eyepiece_radius': 0.47,  # eyepiece circle radius in screen heights (wall)
+    'eyepiece_radius': 0.475, # eyepiece circle radius in screen heights (wall): 0.475 = 95% of the wall height
+    'eyepiece_outside': 0.38, # brightness of the defocused specimen seen past the eyepiece (0 = black)
+    'eyepiece_defocus': 0.03, # defocus radius past the eyepiece, in screen heights
+    # wall never empty: seeded on startup, then always some ink flowing in
+    'wall_seed_drops': 36,    # drops poured in quickly when the wall starts or resets
+    'wall_seed_size': 1.8,    # size of those seed drops (x a normal drop)
+    'wall_min_drops': 4,      # drops always injecting on the wall, even in silence with no cameras
+    'wall_dye_fade': 0.35,    # the wall's dye fades this much slower than Dyefade (it is 4x larger)
     'eyepiece_stretch': 1.0,  # Tune: 1 = circle, up to 4 = oval that fills the 4:1 wall
     'eyepiece_blur': 0.85,    # depth-of-field blur at the rim
     'eyepiece_ca': 0.004,     # chromatic aberration at the rim
@@ -258,7 +265,7 @@ CONFIG = {
 }
 MODES = tuple(CONFIG['bg'])
 NM = len(MODES)
-BG_GLSL = 'const vec4 EYE = vec4(%.3f, %.3f, %.4f, %.4f);\n' % (CONFIG['eyepiece_radius'], CONFIG['eyepiece_blur'], CONFIG['eyepiece_ca'], CONFIG['ring_width']) + 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
+BG_GLSL = 'const vec4 EYE = vec4(%.3f, %.3f, %.4f, %.4f);\nconst vec2 PAST = vec2(%.3f, %.4f);\n' % (CONFIG['eyepiece_radius'], CONFIG['eyepiece_blur'], CONFIG['eyepiece_ca'], CONFIG['ring_width'], CONFIG['eyepiece_outside'], CONFIG['eyepiece_defocus']) + 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
 NS = 3 * CONFIG['max_drops']      # splats in the data texture (core + 2 rims per drop)
 
 BGFN = r'''
@@ -506,7 +513,18 @@ void main(){
     float film = hash12(gl_FragCoord.xy + fract(uG.z * 7.0) * 1000.0) + hash12(gl_FragCoord.xy * 1.37 + fract(uG.z * 3.0) * 500.0) - 1.0;
     float etch = hash12(floor(gl_FragCoord.xy * 0.75)) - 0.5;
     c += (0.65 * film + 0.35 * etch) * uG.y * 0.14 * mix(0.6, 1.0, lum);
-    c *= mix(1.0, (1.0 - 0.45 * er * er) * (1.0 - smoothstep(0.97, 1.0, er)), eye);   // lens vignette, black outside
+    if (eye > 0.0) {   // inside: lens vignette. Outside: the specimen past the eyepiece, defocused, dim, a little grey
+        vec3 past = wide;
+        for (int i = 0; i < 8; i++) {
+            float a = float(i) * 0.7854 + rot * 0.15;
+            past += texture(sTD2DInputs[2], uv + vec2(cos(a) / asp, sin(a)) * PAST.y).rgb;
+        }
+        past = mix(vec3(dot(past / 9.0, vec3(0.333))), past / 9.0, 0.75) * PAST.x;
+        float inside = 1.0 - smoothstep(0.985, 1.0, er);
+        float barrel = smoothstep(0.95, 1.0, er) * (1.0 - smoothstep(1.0, 1.08, er));   // dark eyepiece rim
+        vec3 ec = mix(past * (1.0 - 0.7 * barrel), c * (1.0 - 0.35 * er * er), inside);
+        c = mix(c, ec, eye);
+    }
     fragColor = TDOutputSwizzle(vec4(clamp(c, 0.0, 1.0), 1.0));
 }
 '''
@@ -686,6 +704,7 @@ CELLS_PY = 'CFG = %r\n' % CONFIG + r"""# The slide: ink drops fall into the flui
 # written into TEX for the fluid shaders. Drops come from new camera colours (burst) and from sound.
 import numpy as np, colorsys
 NSLOT = int(CFG['max_drops'])
+SEED = {'left': int(CFG['wall_seed_drops'])}
 TEX = np.zeros((1, 64, 4), 'f4')
 STAT = {'count': 0, 'cover': 0.0, 'hint': 0.0}
 DROPS = []                                   # active drops, oldest first
@@ -701,6 +720,7 @@ def _p(n):
 
 def reset():
     DROPS.clear(); RECENT.clear()
+    SEED['left'] = int(CFG['wall_seed_drops'])
 
 def _rgb(h, rim=False):
     # camera hue -> ink colour, snapped to the mode's curated palette when Palsnap is on
@@ -762,13 +782,22 @@ def onFrameStart(frame):
     level = 0.0 if wall or not l.numChans else float(min(1.0, max(0.0, l[0].eval())))
     pal = [op('palette')[i].eval() for i in range(5)]
     rate = _p('Audioseed') * (CFG['drop_rate'] + CFG['drop_rate_audio'] * level) * _p('Cellcount') / 40.0
+    seeding = False
+    if wall and speed > 0 and SEED['left'] > 0 and len(DROPS) < NSLOT:   # startup: pour in a quick spread of drops
+        SEED['left'] -= 1
+        seeding = True
+        for d in DROPS:
+            d['age'] = max(d['age'], CFG['drop_frames'] * 0.6)
+        rate = 1e9
+    elif wall and len(DROPS) < CFG['wall_min_drops']:                   # never let the wall run dry
+        rate = 1e9
     if speed > 0 and len(DROPS) < NSLOT and rng.random() < rate * speed * (asp * 2.5 if wall else 1.0):
         x, y = _spot(asp)
         if wall:      # palette = 2 hues per pool + a blend: each half of the wall takes its own pool's colours
             k = rng.permutation([0, 1, 4] if x < asp * 0.5 else [2, 3, 4])
         else:
             k = rng.choice(5, 3, replace=False, p=W_POOL)
-        drop(x, y, [pal[k[0]], pal[k[1]], pal[k[2]]], 0.6 + 0.9 * level + 0.3 * rng.random(), 0.7 + level)
+        drop(x, y, [pal[k[0]], pal[k[1]], pal[k[2]]], CFG['wall_seed_size'] if seeding else 0.6 + 0.9 * level + 0.3 * rng.random(), 0.7 + level)
     TEX[0, 8:, :] = 0
     ttl = float(CFG['drop_frames'])
     for d in list(DROPS):
@@ -1083,7 +1112,7 @@ pres = fluid('pres', pres_frag, 7, 4, pfb, div); P(pres, 'npasses', CONFIG['pres
 proj = fluid('proj', proj_frag, 8, 3, vel, pres)
 P(vfb, 'top', proj.name); P(pfb, 'top', pres.name)
 dy = fluid('dye', dye_frag, 6, 5, dfb, proj, data)
-uniforms(dy, [('uD', [ASP, SPD, C + 'Dyefade', C + 'Maxdensity'])])
+uniforms(dy, [('uD', [ASP, SPD, '%sDyefade * (%s if %s else 1.0)' % (C, CONFIG['wall_dye_fade'], ROLE), C + 'Maxdensity'])])
 P(dfb, 'top', dy.name)
 cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, dy, data)
 P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed']); M(cg, 'inputfiltertype', ['linear']); M(cg, 'inputextenduv', ['hold'])
