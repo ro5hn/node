@@ -303,6 +303,7 @@ CONFIG = {
         'room_secs': 25.0, 'room_reject': 1.0,
         'tone_lo': 0.03, 'tone_hi': 0.35, 'tone_smooth': 0.5,
         'hit_ratio': 1.8, 'hit_min': 0.08, 'hit_cooldown': 0.25,
+        'hit_env_secs': 0.3,
         'hit_drops': 3, 'hit_pulse': 0.18, 'hit_decay': 0.35,
         'tone_size': 0.5, 'tone_lobes': 4.0, 'tone_wobble': 1.0,
         'audio_send_hz': 30,
@@ -877,8 +878,11 @@ def audio_step(state, level, fast, lo, hi, dt, cfg):
     out = dict(state)
     dt = max(0.0, float(dt))
     level = min(1.0, max(0.0, float(level)))
+    fast = min(1.0, max(0.0, float(fast)))
     base = float(out.get('base', 0.0))
     base += (level - base) * (1.0 - np.exp(-dt / max(1e-6, cfg['room_secs'])))
+    env = float(out.get('env', 0.0))
+    env += (fast - env) * (1.0 - np.exp(-dt / max(1e-6, cfg['hit_env_secs'])))
     voice = level if out.get('clean_input', False) else min(1.0, max(0.0, level - cfg['room_reject'] * base))
     tone = float(out.get('tone', 0.5))
     if voice > 0.02:
@@ -888,12 +892,12 @@ def audio_step(state, level, fast, lo, hi, dt, cfg):
     cooldown = max(0.0, float(out.get('cooldown', 0.0)) - dt)
     hit = bool(out.get('enabled', True) and cooldown <= 0.0 and (
         out.get('external_hit', False) or
-        (float(fast) > level * cfg['hit_ratio'] and float(fast) - level > cfg['hit_min'])))
+        (fast > env * cfg['hit_ratio'] and fast - env > cfg['hit_min'])))
     pulse = float(out.get('pulse', 0.0)) * np.exp(-dt / max(1e-6, cfg['hit_decay']))
     if hit:
         cooldown = float(cfg['hit_cooldown'])
         pulse = 1.0
-    out.update(base=float(base), voice=float(voice), tone=float(tone),
+    out.update(base=float(base), env=float(env), voice=float(voice), tone=float(tone),
                cooldown=float(cooldown), pulse=float(pulse), hit=hit,
                hits=int(out.get('hits', 0)) + int(hit), external_hit=False)
     return out
@@ -906,7 +910,7 @@ def reset():
     calive[:] = False; cdying[:] = False; calpha[:] = 0; ctone[:] = 0.5
     SEED['left'] = int(CFG['wall_seed_drops'])
     AUD.update(base=0.0, tone=0.5, pulse=0.0, cooldown=0.0, hits=0,
-               sent=-1e9, pool_hits=(0, 0), external_hit=False)
+               env=0.0, sent=-1e9, pool_hits=(0, 0), external_hit=False)
 
 def _rgb(h, rim=False):
     # camera hue -> ink colour, snapped to the mode's curated palette when Palsnap is on
