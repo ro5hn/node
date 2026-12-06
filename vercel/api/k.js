@@ -3,11 +3,11 @@
 // State is kept in memory on one warm function instance (TD polls several times a second).
 const DEF = { Energy: 0.6, Bloom: 0.5, Frost: 0.7, Voice: 0.5 };
 const MENU = ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor'];
-const S = (globalThis.NODE_KIOSK ||= { Model: 0, ...DEF, seq: 0, last: 0, idle: true, palette: null, level: 0, seen: 0 });
+const S = (globalThis.NODE_KIOSK ||= { Model: 0, ...DEF, seq: 0, fseq: {}, last: 0, idle: true, palette: null, level: 0, seen: 0 });
 
 // one reset per idle period, timed from the last touch on any screen (laptop polls keep it running with no tab open)
 function idleReset(now) {
-  if (!S.idle && now - S.last >= 60000) { Object.assign(S, DEF); S.seq++; S.idle = true; }
+  if (!S.idle && now - S.last >= 60000) { Object.assign(S, DEF); S.seq++; for (const n in DEF) S.fseq[n] = S.seq; S.idle = true; }
 }
 
 module.exports = (req, res) => {
@@ -21,7 +21,7 @@ module.exports = (req, res) => {
     if (n === 'Model') S.Model = Math.min(MENU.length - 1, Math.max(0, Math.round(v)));
     else if (n in DEF) S[n] = Math.min(1, Math.max(0, v));
     else return res.status(400).json({ error: 'bad name' });
-    S.seq++; S.last = now; S.idle = false;
+    S.seq++; S.fseq[n] = S.seq; S.last = now; S.idle = false;
   } else if (a === 'vreset') {
     idleReset(now);
   } else if (a === 'poll') {
@@ -30,8 +30,8 @@ module.exports = (req, res) => {
     if (p) S.palette = p.split(',').slice(0, 5).map(Number);
     if (Number.isFinite(l)) S.level = l;
     S.seen = now;
-    const { seq, Model, Energy, Bloom, Frost, Voice } = S;
-    return res.json({ seq, Model, Energy, Bloom, Frost, Voice });
+    const { seq, fseq, Model, Energy, Bloom, Frost, Voice } = S;
+    return res.json({ seq, fseq, Model, Energy, Bloom, Frost, Voice });
   }
   const { Energy, Bloom, Frost, Voice, palette, level } = S;
   res.json({ Model: { v: S.Model, menu: MENU }, Energy, Bloom, Frost, Voice, palette, level, linked: now - S.seen < 5000 });

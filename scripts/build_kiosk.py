@@ -432,18 +432,20 @@ def onResponse(webClientDAT, statusCode, headerDict, data, id):
     m.store('cloud_busy', False)
     try:
         j = json.loads(data.decode() if isinstance(data, (bytes, bytearray)) else data)
-        seq = j['seq']
+        seq = int(j['seq'])
     except Exception:
         return
-    if seq == m.fetch('cloud_seq', None):
+    prev = m.fetch('cloud_seq', 0) or 0
+    if seq < prev:
+        prev = 0  # relay restarted
+    if seq == prev:
         return
     m.store('cloud_seq', seq)
-    # apply only what changed in the cloud, so local/operator edits to other controls stay
-    k, last = op('kiosk_cb').module, m.fetch('cloud_last', {})
-    for n in ['Model'] + list(k.VDEF):
-        if n in j and j[n] != last.get(n):
+    # apply only fields a visitor (or the idle reset) wrote since the last poll
+    k = op('kiosk_cb').module
+    for n, s in (j.get('fseq') or {}).items():
+        if s > prev and n in j:
             k._vset(n, j[n])
-    m.store('cloud_last', {n: j.get(n) for n in ['Model'] + list(k.VDEF)})
     return
 def onConnect(webClientDAT, id):
     return
