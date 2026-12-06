@@ -180,8 +180,7 @@ LAST = {}
 def _frozen(k, n):
     s = op('small%d' % k)
     if s is None or not n.par.active.eval() or not n.par.name.eval():
-        LAST.pop(k, None)
-        return False
+        return False                          # keep LAST so a reconnect doesn't re-arm the retry
     try:
         h = hash(s.numpyArray().tobytes())
     except Exception:
