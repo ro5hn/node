@@ -32,6 +32,8 @@ try:
             getattr(CA.par, nm).default = getattr(CA.par, nm).eval()
         DEF.par.const0value, DEF.par.const1value = w, h
         path = os.path.join(OUT_DIR, 'node_bio_%s.tox' % role)
+        for k in ('cloud_busy', 'cloud_sent', 'cloud_seq', 'cloud_init'):
+            CA.unstore(k)
         T.save(path)
         print('[export] %s  %dx%d  osc %d  ndi in %r %r' % (path, w, h, port, s1, s2))
 finally:

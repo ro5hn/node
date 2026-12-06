@@ -653,6 +653,71 @@ if old is not None:
             keep[n] = getattr(old.par, n).eval()
     old.destroy()
 
+# Vercel kiosk: every pool/wall polls the hosted panel itself and maps the visitor faders onto safe ranges
+CLOUD_URL = 'https://node-kiosk.vercel.app'
+CLOUD_EXEC = r'''import time
+def onFrameStart(frame):
+    m = parent()
+    url = m.par.Cloudurl.eval().strip().rstrip('/')
+    wait = 5 if m.fetch('cloud_busy', False) else 0.25
+    if not url or time.time() - m.fetch('cloud_sent', 0) < wait:
+        return
+    q = ''
+    if m.par.Role.eval() == 'pool1':  # one pool reports colours + mic level for the panel preview
+        try:
+            q = '&pal=' + ','.join('%.3f' % c.eval() for c in op('palette').chans())
+            q += '&lvl=%.3f' % op('level1')[0].eval()
+        except Exception:
+            pass
+    m.store('cloud_busy', True)
+    m.store('cloud_sent', time.time())
+    op('cloud_web').request(url + '/api/k?a=poll' + q, 'GET')
+    return
+'''
+CLOUD_CB = r'''import json
+VIS = {'Energy': [('Speed', 0.3, 1.0), ('Swirl', 0.2, 0.8), ('Gravity', 0.3, 0.8)],
+       'Bloom': [('Cellsize', 0.07, 0.16), ('Cellcount', 24, 56)],
+       'Frost': [('Glass', 0.45, 0.95), ('Grain', 0.3, 0.7)],
+       'Voice': [('Audioseed', 0.3, 1.0), ('Audiogain', 4.0, 16.0)]}
+
+def apply(name, value):
+    c = parent()
+    if name == 'Model':
+        p = c.par.Model
+        p.menuIndex = min(max(int(float(value)), 0), len(p.menuNames) - 1)
+        return
+    t = min(max(float(value), 0.0), 1.0)
+    for par, lo, hi in VIS.get(name, ()):
+        p = getattr(c.par, par)
+        v = lo + (hi - lo) * t
+        p.val = int(round(v)) if p.style == 'Int' else v
+
+def onResponse(webClientDAT, statusCode, headerDict, data, id):
+    m = parent()
+    m.store('cloud_busy', False)
+    try:
+        j = json.loads(data.decode() if isinstance(data, (bytes, bytearray)) else data)
+        seq = int(j['seq'])
+    except Exception:
+        return
+    first = not m.fetch('cloud_init', False)
+    prev = m.fetch('cloud_seq', 0) or 0
+    if seq < prev:
+        prev = 0  # relay restarted
+    m.store('cloud_seq', seq)
+    m.store('cloud_init', True)
+    # first contact: take the whole panel state; afterwards only fields written since the last poll
+    fseq = j.get('fseq') or {}
+    for n in ['Model'] + list(VIS):
+        if n in j and (first or fseq.get(n, 0) > prev):
+            apply(n, j[n])
+    return
+def onConnect(webClientDAT, id):
+    return
+def onDisconnect(webClientDAT, id):
+    return
+'''
+
 MODELS = ['ink', 'section', 'fluoro', 'pebble', 'watercolor']
 ca = place(cc.create(td.baseCOMP, 'ca'), 0, 2)
 ca.color = (0.15, 0.45, 0.35)
@@ -664,6 +729,7 @@ addstr(ip, 'Ndisource2', 'NDI source 2 contains (wall: pool 2)', keep.get('Ndiso
 addstr(ip, 'Ndiextraips', 'NDI extra IPs (sender IPs)', keep.get('Ndiextraips', ''))
 addnum(ip, 'int', 'Oscport', 'OSC in port', int(keep.get('Oscport', 7001)), 1024, 65535)
 addtog(ip, 'Mirror', 'Mirror camera', True)
+addstr(ip, 'Cloudurl', 'Kiosk panel URL (empty = off)', keep.get('Cloudurl', CLOUD_URL))
 lk = ca.appendCustomPage('Look')
 addmenu(lk, 'Model', 'Model', MODELS, ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor'],
         keep.get('Model') if keep.get('Model') in MODELS else 'ink')
@@ -779,6 +845,12 @@ for t in ('offtoon', 'whileon', 'ontooff', 'whileoff'):
 P(oe, 'valuechange', True)
 pe = cdat('reset_exec', RESET, 2, 7, td.parameterexecuteDAT)
 P(pe, 'op', '..'); P(pe, 'pars', 'Reset Role'); P(pe, 'onpulse', True); P(pe, 'valuechange', True); P(pe, 'custom', True)
+
+ccb = cdat('cloud_cb', CLOUD_CB, 3, 7)
+wc = place(ca.create(td.webclientDAT, 'cloud_web'), 4, 7); P(wc, 'callbacks', ccb.name)
+cex = cdat('cloud_exec', CLOUD_EXEC, 5, 7, td.executeDAT); P(cex, 'framestart', True)
+for k in ('cloud_busy', 'cloud_sent', 'cloud_seq', 'cloud_init'):
+    ca.unstore(k)
 
 for c in ca.outputConnectors:
     try:
