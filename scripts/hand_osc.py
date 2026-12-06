@@ -166,7 +166,7 @@ class Scope:
             self.prev = None
             if t - self.last_hand > a.idle:                          # autopilot
                 s = (t - self.last_hand - a.idle) * 0.05
-                self.zoom = 1.6 + 0.9 * (0.5 + 0.5 * math.sin(s * 0.7))
+                self.zoom = 1.0 + 0.4 * (0.5 + 0.5 * math.sin(s * 0.7))     # stays mostly zoomed out
                 self.vx = 0.5 + 0.3 * math.sin(s * 0.53)
                 self.vy = 0.5 + 0.3 * math.sin(s * 0.37 + 1.0)
         self.mag += ((1.0 if gesture == FIST and hand is not None else 0.0) - self.mag) * min(1.0, dt * 8)
@@ -242,8 +242,8 @@ def main():
     ap.add_argument('--ease', type=float, default=4.0, help='output easing (higher = snappier)')
     ap.add_argument('--idle', type=float, default=10.0, help='seconds without a hand before autopilot')
     ap.add_argument('--zoommode', choices=('depth', 'pinch'), default='depth', help='depth: hand closer = zoom in; pinch: pinch + up/down')
-    ap.add_argument('--far', type=float, default=0.12, help='palm size (share of frame height) for zoom 1')
-    ap.add_argument('--near', type=float, default=0.32, help='palm size for max zoom')
+    ap.add_argument('--far', type=float, default=0.18, help='palm size (share of frame height) for zoom 1')
+    ap.add_argument('--near', type=float, default=0.42, help='palm size for max zoom')
     ap.add_argument('--pinch', type=float, default=0.33, help='pinch threshold (thumb-index / palm size)')
     ap.add_argument('--no-mirror', action='store_true', help="don't mirror the camera")
     ap.add_argument('--no-preview', action='store_true', help='no debug window')
