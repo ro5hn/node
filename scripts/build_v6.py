@@ -662,6 +662,9 @@ def onFrameStart(frame):
     wait = 5 if m.fetch('cloud_busy', False) else 0.25
     if not url or time.time() - m.fetch('cloud_sent', 0) < wait:
         return
+    if url != m.fetch('cloud_url', None):  # new panel: take its whole state on first contact
+        m.store('cloud_url', url)
+        m.unstore('cloud_init')
     q = ''
     if m.par.Role.eval() == 'pool1':  # one pool reports colours + mic level for the panel preview
         try:
@@ -700,10 +703,8 @@ def onResponse(webClientDAT, statusCode, headerDict, data, id):
         seq = int(j['seq'])
     except Exception:
         return
-    first = not m.fetch('cloud_init', False)
     prev = m.fetch('cloud_seq', 0) or 0
-    if seq < prev:
-        prev = 0  # relay restarted
+    first = not m.fetch('cloud_init', False) or seq < prev  # seq going back = relay restarted
     m.store('cloud_seq', seq)
     m.store('cloud_init', True)
     # first contact: take the whole panel state; afterwards only fields written since the last poll
@@ -849,7 +850,7 @@ P(pe, 'op', '..'); P(pe, 'pars', 'Reset Role'); P(pe, 'onpulse', True); P(pe, 'v
 ccb = cdat('cloud_cb', CLOUD_CB, 3, 7)
 wc = place(ca.create(td.webclientDAT, 'cloud_web'), 4, 7); P(wc, 'callbacks', ccb.name)
 cex = cdat('cloud_exec', CLOUD_EXEC, 5, 7, td.executeDAT); P(cex, 'framestart', True)
-for k in ('cloud_busy', 'cloud_sent', 'cloud_seq', 'cloud_init'):
+for k in ('cloud_busy', 'cloud_sent', 'cloud_seq', 'cloud_init', 'cloud_url'):
     ca.unstore(k)
 
 for c in ca.outputConnectors:
