@@ -840,14 +840,18 @@ def onCook(scriptOp):
     return
 '''
 
-RESET = r'''def onPulse(par):
+RESET = r'''def _reset():
+    op('cells_exec').module.reset()
+    op('dye_fb').par.resetpulse.pulse()   # clear the fluid dye too
+
+def onPulse(par):
     if par.name == 'Reset':
-        op('cells_exec').module.reset()
+        _reset()
     return
 
 def onValueChange(par, prev):
     if par.name == 'Role':
-        op('cells_exec').module.reset()
+        _reset()
     return
 '''
 
