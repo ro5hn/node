@@ -33,6 +33,7 @@ import atexit
 import math
 import os
 import sys
+import threading
 import time
 import urllib.request
 
@@ -177,6 +178,37 @@ def ensure_model(path):
     return path
 
 
+def serve_preview(port, latest):
+    """Streams the annotated camera view as MJPEG, for when a window is not convenient (e.g. started remotely)."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path != '/stream':
+                body = b'<html><body style="margin:0;background:#111"><img src="/stream" style="width:100%"></body></html>'
+                self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=f')
+            self.end_headers()
+            try:
+                while True:
+                    jpg = latest.get('jpg')
+                    if jpg:
+                        self.wfile.write(b'--f\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n' % len(jpg) + jpg + b'\r\n')
+                    time.sleep(1 / 20)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    srv = ThreadingHTTPServer(('127.0.0.1', port), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print('[hand] debug view at http://localhost:%d' % port, flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--host', default='127.0.0.1', help='NODE engine IP (or 127.0.0.1 for local tests)')
@@ -190,6 +222,7 @@ def main():
     ap.add_argument('--pinch', type=float, default=0.33, help='pinch threshold (thumb-index / palm size)')
     ap.add_argument('--no-mirror', action='store_true', help="don't mirror the camera")
     ap.add_argument('--no-preview', action='store_true', help='no debug window')
+    ap.add_argument('--web', type=int, default=0, help='also stream the debug view to http://localhost:PORT (open it in a browser)')
     ap.add_argument('--print', action='store_true', help='print the values being sent')
     a = ap.parse_args()
 
@@ -214,6 +247,9 @@ def main():
             for name in ('magneton', 'handon', 'gesture'):
                 c.send_message('/' + name, 0.0)
     atexit.register(release)
+    latest = {}
+    if a.web:
+        serve_preview(a.web, latest)
     cap = cv2.VideoCapture(a.camera)
     if not cap.isOpened():
         sys.exit('[hand] cannot open camera %d (macOS: allow Camera access for your terminal app)' % a.camera)
@@ -258,7 +294,7 @@ def main():
         if a.print:
             print(' '.join('%s=%.3f' % nv for nv in vals))
 
-        if not a.no_preview:
+        if not a.no_preview or a.web:
             h, w = frame.shape[:2]
             if pts:
                 for x, y in pts:
@@ -270,6 +306,10 @@ def main():
                      'autopilot' if not hand and t - scope.last_hand > a.idle else '']
             for i, s in enumerate(lines):
                 cv2.putText(frame, s, (12, 28 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            if a.web:
+                latest['jpg'] = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
+            if a.no_preview:
+                continue
             cv2.imshow('hand -> OSC', frame)
             k = cv2.waitKey(1) & 0xFF
             if k == ord('q'):
