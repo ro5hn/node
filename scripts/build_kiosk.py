@@ -438,13 +438,12 @@ def onResponse(webClientDAT, statusCode, headerDict, data, id):
     if seq == m.fetch('cloud_seq', None):
         return
     m.store('cloud_seq', seq)
-    k = op('kiosk_cb').module
-    if k._ctrl().par.Model.menuIndex != int(j['Model']):
-        k._vset('Model', j['Model'])
-    vt = k._vt()
-    for n in k.VDEF:
-        if n in j and abs(vt.get(n, -1) - float(j[n])) > 1e-4:
+    # apply only what changed in the cloud, so local/operator edits to other controls stay
+    k, last = op('kiosk_cb').module, m.fetch('cloud_last', {})
+    for n in ['Model'] + list(k.VDEF):
+        if n in j and j[n] != last.get(n):
             k._vset(n, j[n])
+    m.store('cloud_last', {n: j.get(n) for n in ['Model'] + list(k.VDEF)})
     return
 def onConnect(webClientDAT, id):
     return
