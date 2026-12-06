@@ -2,3 +2,4 @@ Backup/
 *.toe.bak
 .DS_Store
 CrashAutoSave*
+scripts/hand_landmarker.task
