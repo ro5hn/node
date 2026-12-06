@@ -208,6 +208,8 @@ def _pick(k, n, want):
             if cur != mn:
                 n.par.name = mn
             return
+    if cur and want not in cur.lower():
+        n.par.name = ''                       # never show some other sender's camera
 
 def onFrameStart(frame):
     if frame % 30:
