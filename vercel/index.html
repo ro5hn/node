@@ -184,20 +184,96 @@ function draw(){
  drawPad();
  if(S.Magneton>0)wakeMagnet();
 }
-const cv=$('#pad'),ctx=cv.getContext('2d');let padPointers=new Map(),padMode=null,holdTimer=null,pulse=0,pulseFrame=0;
+const cv=$('#pad'),ctx=cv.getContext('2d'),cellCanvas=document.createElement('canvas'),cellCtx=cellCanvas.getContext('2d');
+let padPointers=new Map(),padMode=null,holdTimer=null,pulse=0,vpulse=0,ph=0,padFrameAt=performance.now();
 function resizePad(){
  const r=window.devicePixelRatio||1,w=cv.clientWidth;
- if(!w)return;cv.width=Math.round(w*r);cv.height=Math.round(w*r);drawPad();
+ if(!w)return;cv.width=Math.round(w*r);cv.height=Math.round(w*r);cellCanvas.width=cv.width;cellCanvas.height=cv.height;drawPad();
 }
 function slidePoint(ev){
  const r=cv.getBoundingClientRect();
  return {x:clamp((ev.clientX-r.left)/r.width,0,1),y:1-clamp((ev.clientY-r.top)/r.height,0,1)};
 }
-function drawPad(){
+function hu(i){const P=S&&S.palette&&S.palette.length?S.palette:[.07,.6,.9,.15,.5];return P[i%P.length]}
+function blob(g,x,y,r,c,a){
+ const grad=g.createRadialGradient(x,y,0,x,y,r);grad.addColorStop(0,c);grad.addColorStop(1,'rgba(0,0,0,0)');
+ g.globalAlpha=a;g.fillStyle=grad;g.fillRect(x-r,y-r,2*r,2*r);g.globalAlpha=1;
+}
+function drawCellLayer(w,h){
+ const g=cellCtx,x0=w/2,y0=h/2,e=clamp(sliderT('Energy'),0,1),b=clamp(sliderT('Bloom'),0,1),m=+S.Model.v,mag=clamp(S.Magneton||0,0,1);
+ const R=w*(.17+.10*b)*(1+.12*Math.min(1,vpulse));
+ g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,w,h);
+ blob(g,x0,y0,R*1.55,hsl(hu(2),90,75,.55),1);
+ g.lineWidth=R*.08;
+ for(const [k,i] of [[-1,2],[1,4],[0,1]]){
+  g.strokeStyle=hsl(hu(i),95,68);g.globalAlpha=.4;g.beginPath();g.arc(x0+k*R*.05,y0-k*R*.03,R*1.02,0,7);g.stroke();
+ }
+ g.globalAlpha=1;g.save();g.translate(x0,y0);if(m===3)g.scale(1.25,.88);
+ if(m===5){
+  const diff=Math.atan2((1-S.Magnety)*h-y0,S.Magnetx*w-x0),n=14+Math.round(4*e);
+  for(let i=0;i<n;i++){
+   const a=i*Math.PI*2/n+ph*.045,breath=.5+.5*Math.sin(ph*1.4+i*.71);
+   let len=R*(.18+.17*Math.min(1,Math.max(0,vpulse))*breath);
+   if(mag>0)len*=1+.8*Math.max(0,Math.cos(a-diff));
+   const inner=R*.86,outer=R*.99,tip=R+len;
+   g.beginPath();g.moveTo(Math.cos(a)*inner,Math.sin(a)*inner);
+   g.lineTo(Math.cos(a-.055)*outer,Math.sin(a-.055)*outer);
+   g.lineTo(Math.cos(a)*tip,Math.sin(a)*tip);
+   g.lineTo(Math.cos(a+.055)*outer,Math.sin(a+.055)*outer);g.closePath();
+   g.fillStyle='rgba(8,10,17,.98)';g.fill();
+  }
+ }
+ g.beginPath();g.arc(0,0,R,0,Math.PI*2);g.clip();
+ if(m===5){
+  const sheen=g.createRadialGradient(-R*.3,-R*.34,R*.02,0,0,R*1.2);
+  sheen.addColorStop(0,'#18213a');sheen.addColorStop(.38,'#0c101c');sheen.addColorStop(.76,'#08090e');sheen.addColorStop(1,'#07070a');
+  g.fillStyle=sheen;
+ }else g.fillStyle=m===2?'#07060a':hsl(hu(0),70,m===1?45:62);
+ g.fillRect(-R*1.3,-R,R*2.6,R*2);
+ for(let i=1;i<5;i++){
+  const a=ph*(i%2?1:-.7)+i*1.7,d=R*(.35+.15*Math.sin(ph*.6+i));
+  blob(g,Math.cos(a)*d,Math.sin(a)*d,R*(.75+.1*i),hsl(hu(i),85,m===2?62:58),m===5?.16:m===2?.75:.85);
+ }
+ if(m===0){
+  g.strokeStyle='rgba(20,14,10,.75)';g.lineWidth=R*.05;g.beginPath();g.arc(R*.2*Math.cos(ph),-R*.15,R*.28,0,7);g.stroke();
+  g.fillStyle='rgba(20,14,10,.6)';
+  for(let i=0;i<14;i++){const a=i*2.4+ph*.3,d=R*(.3+.5*((i*.37)%1));g.beginPath();g.arc(Math.cos(a)*d,Math.sin(a)*d,R*.03,0,7);g.fill()}
+ }
+ if(m===1){
+  g.strokeStyle='rgba(255,255,255,.28)';g.lineWidth=R*.025;
+  for(let k=1;k<6;k++){g.beginPath();g.arc(0,0,R*k/5.5,0,7);g.stroke()}
+  blob(g,0,0,R*.4,'rgba(20,10,30,.9)',.8);
+ }
+ if(m===2){
+  g.strokeStyle=hsl(hu(1),100,80);g.lineWidth=R*.07;g.shadowColor=g.strokeStyle;g.shadowBlur=R*.3;
+  g.beginPath();g.arc(0,0,R*.96,0,7);g.stroke();g.shadowBlur=0;
+ }
+ if(m===3)blob(g,-R*.25,R*.2,R*.45,'rgba(25,15,20,.85)',.7);
+ if(m===4){
+  const grad=g.createRadialGradient(0,0,R*.55,0,0,R);grad.addColorStop(0,'rgba(0,0,0,0)');grad.addColorStop(1,hsl(hu(0),70,22));
+  g.fillStyle=grad;g.fillRect(-R,-R,2*R,2*R);g.fillStyle=hsl(hu(3),70,25);g.beginPath();g.arc(R*.05,-R*.05,R*.07,0,7);g.fill();
+ }
+ if(m===5){
+  g.save();g.strokeStyle=hsl(hu(0),90,55,.58);g.shadowColor=hsl(hu(0),90,55,.5);g.shadowBlur=R*.15;g.lineWidth=R*.018;
+  g.beginPath();g.arc(0,0,R*.975,0,Math.PI*2);g.stroke();g.restore();
+ }
+ blob(g,-R*.35,-R*.4,R*.55,'rgba(255,255,255,.55)',.6);
+ if(m===5){
+  blob(g,-R*.12,-R*.38,R*.13,hsl(hu(0),90,75),.2);
+  blob(g,R*.32,-R*.06,R*.085,hsl(hu(1),90,75),.14);
+ }
+ g.restore();
+}
+function drawPad(dt=0){
  if(!S||!cv.width)return;
- const w=cv.width,h=cv.height,P=S.palette||[],first=P.length?hsl(P[0],54,91):'#f8f7f3',second=P.length>1?hsl(P[1],38,82):'#e8e4df';
+ const w=cv.width,h=cv.height,P=S.palette||[],first=P.length?hsl(P[0],54,91):'#f8f7f3',second=P.length>1?hsl(P[1],38,82):'#e8e4df',frost=clamp(sliderT('Frost'),0,1);
+ dt=Math.min(.1,Math.max(0,dt));
+ vpulse+=(((S.level||0)*clamp(sliderT('Voice'),0,1)*2.5)-vpulse)*Math.min(1,dt*6);
+ ph+=dt*(.1+1.4*clamp(sliderT('Energy'),0,1));
+ if(S.Magneton>0)pulse=(pulse+dt*3.6)%(Math.PI*2);
  const grad=ctx.createLinearGradient(0,0,w,h);grad.addColorStop(0,first);grad.addColorStop(1,second);
  ctx.clearRect(0,0,w,h);ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);
+ drawCellLayer(w,h);ctx.save();ctx.filter=`blur(${(.5+frost*6)*(window.devicePixelRatio||1)}px)`;ctx.drawImage(cellCanvas,0,0);ctx.filter='none';ctx.restore();
  ctx.save();ctx.strokeStyle='rgba(35,32,27,.075)';ctx.lineWidth=Math.max(1,w/900);
  for(let i=1;i<8;i++){const p=w*i/8;ctx.beginPath();ctx.moveTo(p,0);ctx.lineTo(p,h);ctx.stroke();ctx.beginPath();ctx.moveTo(0,p);ctx.lineTo(w,p);ctx.stroke()}
  ctx.strokeStyle='rgba(35,32,27,.13)';ctx.lineWidth=Math.max(1.2,w/600);
@@ -213,15 +289,12 @@ function drawPad(){
  }
  ctx.restore();
 }
-function wakeMagnet(){
- if(pulseFrame||!S||S.Magneton<=0)return;
- const animate=()=>{
-  if(!S||S.Magneton<=0){pulseFrame=0;return}
-  pulse=(pulse+.06)%(Math.PI*2);drawPad();
-  pulseFrame=requestAnimationFrame(animate);
- };
- pulseFrame=requestAnimationFrame(animate);
+function wakeMagnet(){}
+function animatePad(t){
+ const dt=Math.min(.1,Math.max(0,(t-padFrameAt)/1000));padFrameAt=t;
+ drawPad(dt);requestAnimationFrame(animatePad);
 }
+requestAnimationFrame(animatePad);
 function drawScope(final=false){
  send(scopeValues(),final);
 }
