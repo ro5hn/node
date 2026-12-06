@@ -892,7 +892,7 @@ def audio_step(state, level, fast, lo, hi, dt, cfg):
     cooldown = max(0.0, float(out.get('cooldown', 0.0)) - dt)
     hit = bool(out.get('enabled', True) and cooldown <= 0.0 and (
         out.get('external_hit', False) or
-        (fast > env * cfg['hit_ratio'] and fast - env > cfg['hit_min'])))
+        (not out.get('clean_input', False) and fast > env * cfg['hit_ratio'] and fast - env > cfg['hit_min'])))
     pulse = float(out.get('pulse', 0.0)) * np.exp(-dt / max(1e-6, cfg['hit_decay']))
     if hit:
         cooldown = float(cfg['hit_cooldown'])
