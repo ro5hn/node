@@ -306,11 +306,11 @@ vec4 S0(int k){ return texelFetch(sTD2DInputs[DATA], ivec2(8 + 2 * k, 0), 0); }
 vec4 S1(int k){ return texelFetch(sTD2DInputs[DATA], ivec2(9 + 2 * k, 0), 0); }
 """ % NS
 
-VEL_GLSL = r"""// Fluid velocity (texels / frame): in0 = last frame's velocity, in1 = data. Advect, fade, vorticity
+VEL_GLSL = r"""// Fluid velocity (texels / frame): in0 = last frame's velocity, in1 = data, in2 = last frame's dye. Advect, fade, vorticity
 // confinement, ambient currents, drop splashes, magnet.
 #define DATA 1
 uniform vec4 uF;   // aspect, time, speed, ambient
-uniform vec4 uV;   // vorticity, velocity fade, splash force
+uniform vec4 uV;   // vorticity, velocity fade, splash force, rise (wall)
 out vec4 fragColor;
 """ + HELPERS + SPLATS + r"""
 float psi(vec2 q){ return vnoise(q * 2.2 + uF.y * 0.03) + 0.5 * vnoise(q * 5.0 - uF.y * 0.05); }
@@ -348,6 +348,7 @@ void main(){
         float w = exp(-d * d / (m.w * m.w)) * m.z * smoothstep(0.0, 0.04, d);
         v += (dv / d * 0.5 + vec2(-dv.y, dv.x) / d * 0.6) * w * S * dt;
     }
+    v.y += uV.w * min(texture(sTD2DInputs[2], uv).a, 1.0) * 0.02 * S * dt;   // wall: ink rises (Gravity)
     if (uv.x < 1.5 * px.x || uv.x > 1.0 - 1.5 * px.x) v.x = 0.0;
     if (uv.y < 1.5 * px.y || uv.y > 1.0 - 1.5 * px.y) v.y = 0.0;
     fragColor = vec4(clamp(v, -12.0 * S, 12.0 * S), 0.0, 1.0);
@@ -1072,15 +1073,15 @@ def fback(name, x, y):
     return f
 
 vfb = fback('vel_fb', 5, 3)
-vel = fluid('vel', vel_frag, 6, 3, vfb, data)
+dfb = fback('dye_fb', 5, 5)
+vel = fluid('vel', vel_frag, 6, 3, vfb, data, dfb)
 uniforms(vel, [('uF', [ASP, 'absTime.seconds', SPD, C + 'Ambient']),
-               ('uV', ['%sVorticity * (0.4 + 1.2 * %sSwirl)' % (C, C), CONFIG['vel_fade'], 1.0, 0])])
+               ('uV', ['%sVorticity * (0.4 + 1.2 * %sSwirl)' % (C, C), CONFIG['vel_fade'], 1.0, '%sGravity * %s' % (C, ROLE)])])
 div = fluid('div', div_frag, 7, 3, vel)
 pfb = fback('pres_fb', 6, 4)
 pres = fluid('pres', pres_frag, 7, 4, pfb, div); P(pres, 'npasses', CONFIG['pressure_iters'])
 proj = fluid('proj', proj_frag, 8, 3, vel, pres)
 P(vfb, 'top', proj.name); P(pfb, 'top', pres.name)
-dfb = fback('dye_fb', 5, 5)
 dy = fluid('dye', dye_frag, 6, 5, dfb, proj, data)
 uniforms(dy, [('uD', [ASP, SPD, C + 'Dyefade', C + 'Maxdensity'])])
 P(dfb, 'top', dy.name)
