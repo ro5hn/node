@@ -648,7 +648,7 @@ cc = op('/template/custom_content')
 old = cc.op('ca')
 keep = {}
 if old is not None:
-    for n in ('Ndiextraips', 'Oscport', 'Ndisource1', 'Ndisource2', 'Role', 'Model'):
+    for n in ('Ndiextraips', 'Oscport', 'Ndisource1', 'Ndisource2', 'Role', 'Model', 'Cloudurl'):
         if hasattr(old.par, n):
             keep[n] = getattr(old.par, n).eval()
     old.destroy()
