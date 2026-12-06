@@ -723,7 +723,7 @@ def onFrameStart(frame):
     l = op('level1')
     level = 0.0 if wall or not l.numChans else float(min(1.0, max(0.0, l[0].eval())))
     pal = [op('palette')[i].eval() for i in range(5)]
-    maxn = int(min(N, _p('Cellcount') * _p('Density')))
+    maxn = int(min(N, max(1, _p('Cellcount') * _p('Density'))))
     n = int(alive.sum())
     if wall:
         for side, cam in ((0, 'cam1'), (1, 'cam2')):
