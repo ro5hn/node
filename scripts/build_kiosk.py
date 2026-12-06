@@ -29,6 +29,8 @@ def addnum(page, kind, name, label, default, lo, hi):
     p.clampMin = p.clampMax = True
     return p
 
+CLOUD_URL = 'https://node-kiosk.vercel.app'
+
 # ---- v6 look controls on the laptop panel (same names as on ca = OSC addresses)
 MODELS = ['ink', 'section', 'fluoro', 'pebble', 'watercolor']
 for pg in list(ctrl.customPages):
@@ -49,7 +51,10 @@ if not hasattr(m.par, 'Engineport3'):
     addnum(setup, 'int', 'Engineport3', 'Engine OSC port (wall)', 7003, 1024, 65535)
 if not hasattr(m.par, 'Kioskport'):
     addnum(setup, 'int', 'Kioskport', 'Kiosk web page port', 9090, 1024, 65535)
-for n in ('osc_out3', 'kiosk_web', 'kiosk_cb', 'kiosk_html', 'kiosk_op_html'):
+if not hasattr(m.par, 'Cloudurl'):
+    cu = setup.appendStr('Cloudurl', label='Cloud kiosk URL (Vercel)')[0]
+    cu.default = cu.val = CLOUD_URL
+for n in ('osc_out3', 'kiosk_web', 'kiosk_cb', 'kiosk_html', 'kiosk_op_html', 'cloud_web', 'cloud_cb', 'cloud_exec'):
     if m.op(n) is not None:
         m.op(n).destroy()
 o3 = place(m.create(td.oscoutCHOP, 'osc_out3'), 2, -3)
@@ -397,3 +402,55 @@ finally:
     s.close()
 print('[kiosk] open http://%s:%d/ on the kiosk (operator: /operator); wall OSC -> %s:%d' % (lip, int(m.par.Kioskport.eval()),
       m.par.Enginehost.eval(), int(m.par.Engineport3.eval())))
+
+# ---- cloud kiosk: the Vercel-hosted page stores visitor changes; poll them and apply through kiosk_cb
+CLOUD_EXEC = r'''import time
+def onFrameStart(frame):
+    m = parent()
+    url = m.par.Cloudurl.eval().strip().rstrip('/')
+    wait = 5 if m.fetch('cloud_busy', False) else 0.25
+    if not url or time.time() - m.fetch('cloud_sent', 0) < wait:
+        return
+    q = ''
+    try:
+        ca = op('/template/custom_content/ca')
+        q = '&pal=' + ','.join('%.3f' % c.eval() for c in ca.op('palette').chans()) + '&lvl=%.3f' % ca.op('level1')[0].eval()
+    except Exception:
+        pass
+    m.store('cloud_busy', True)
+    m.store('cloud_sent', time.time())
+    op('cloud_web').request(url + '/api/k?a=poll' + q, 'GET')
+    return
+'''
+CLOUD_CB = r'''import json
+def onResponse(webClientDAT, statusCode, headerDict, data, id):
+    m = parent()
+    m.store('cloud_busy', False)
+    try:
+        j = json.loads(data.decode() if isinstance(data, (bytes, bytearray)) else data)
+        seq = j['seq']
+    except Exception:
+        return
+    if seq == m.fetch('cloud_seq', None):
+        return
+    m.store('cloud_seq', seq)
+    k = op('kiosk_cb').module
+    if k._ctrl().par.Model.menuIndex != int(j['Model']):
+        k._vset('Model', j['Model'])
+    vt = k._vt()
+    for n in k.VDEF:
+        if n in j and abs(vt.get(n, -1) - float(j[n])) > 1e-4:
+            k._vset(n, j[n])
+    return
+def onConnect(webClientDAT, id):
+    return
+def onDisconnect(webClientDAT, id):
+    return
+'''
+ccb = place(m.create(td.textDAT, 'cloud_cb'), 6, -2); ccb.text = CLOUD_CB
+wc = place(m.create(td.webclientDAT, 'cloud_web'), 6, -1)
+P(wc, 'callbacks', ccb.path)
+cex = place(m.create(td.executeDAT, 'cloud_exec'), 6, -3); cex.text = CLOUD_EXEC
+P(cex, 'framestart', True)
+print('[kiosk] cloud page %s (polled by cloud_exec)' % (m.par.Cloudurl.eval() or 'off'))
+
