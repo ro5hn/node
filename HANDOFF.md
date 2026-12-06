@@ -57,7 +57,8 @@ Context for an engineer or agent taking over. Read `README.md` first for the ove
   - `auto` means aspect > 1.5 → wall, otherwise pool1.
   - So in auto mode, **pool 2 can never be auto-detected**.
 - **Inputs:** `ndi_in1`/`ndi_in2` (NDI In TOP) → `cam1`/`cam2` (a switch to black when width ≤ 160; NDI's placeholder is 128×128).
-  - Audio goes `ndi_audio1/2` (Audio NDI CHOP) → `rms` → `lag` → `level` (gain = *Audiogain*).
+  - Each pool keeps the level → lag → gain chain and adds low/high band levels plus a fast RMS path. A 25 s room baseline is subtracted before voice drives drops; tone maps the low/high ratio to palette luminance and cell shape; transients trigger drop bursts and a cell pulse.
+  - Pools send voice, tone and cumulative hit counters to the wall via `audio_out` at 30 Hz; `Audiohost` / `Audioport` default to `127.0.0.1:7003`. The wall uses max voice, voice-weighted tone and counter increments as hits.
 - `ndi_pick` (Execute DAT) keeps each NDI In on the source whose name contains *Ndisource1/2*; pool defaults are `iPad 1` and `iPad 2`.
 - *Ndiextraips* holds sender IPs as a fallback when mDNS discovery is blocked.
 - **OSC:** `osc_in` on port *Oscport* (7001) → `osc_exec` sets the `ca` parameter of the same name (raw values; pulses fire on > 0.5). `reset_exec`: `Reset` → `world_fb.resetpulse`.
@@ -147,7 +148,7 @@ Context for an engineer or agent taking over. Read `README.md` first for the ove
 ## 7. Roadmap (from the brief, not built yet)
 
 - **Pool inputs:** each iPad sends video + audio over NDI. Set *Ndisource1 contains* to the matching stream name; per-pool audio and video are wired separately.
-- **Voice pitch → nutrient type/energy:** add pitch detection (e.g. an Audio Analysis CHOP or FFT peak) on each `ndi_audio`, and feed it as a uniform into `inject`.
+- **Audio tuning:** tune the low/high thresholds, room subtraction and hit sensitivity against real iPad voices.
 - **Camera dominant color → new species/cell types:** sample the average hue per pool camera and inject it into the dye or a new channel.
 - **Central touchscreen UI** (the real god-mode panel: sliders and fluid drag). Options:
   - A web page served by TD (Web Server DAT + WebSocket) that sends the same parameter names

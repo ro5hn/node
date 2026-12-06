@@ -117,7 +117,8 @@ The laptop rig also listens on port 7000 for TouchOSC. Values there are 0–1 an
 
 Transformation engine:
 - **Colours:** the camera is shrunk to 64×36 and a GLSL pass builds a 36-bin hue histogram, each pixel weighted by saturation × value. `palette_exec` smooths it, picks the 3 strongest peaks at least 40° apart and eases the `palette` CHOP towards them. Each colony carries a palette position (B channel); bright camera pixels seed colonies in the nearest palette colour.
-- **Volume:** the NDI audio level sets how often colonies are seeded and their radius.
+- **Mic:** loudness above a 25 s room baseline drives drop rate, size and force; steady room music is subtracted. Low/high bands map voice tone to palette luminance and cell shape, while fast transients spawn drops and pulse cells.
+- Pools send voice, tone and cumulative hit counts to the wall over OSC at 30 Hz (`Audiohost` / `Audioport`, defaults `127.0.0.1:7003`); the wall uses max voice and voice-weighted tone.
 - **Look:** Gray-Scott field (maze regime) rendered as bump-lit tubes (normal from the V gradient, diffuse + specular), rim light at the membrane edge, a dark tinted background, an energy glow, then a 1/6-res blur added back as bloom (*Glow*).
 - **Wall:** each pool's stream enters along its half of the bottom edge, rises with *Gravity* and swirls with large curl-noise vortices. Its palette is pool 1's top hue, pool 2's top hue (forced complementary if they match) and their mix.
 
@@ -135,7 +136,7 @@ Rebuild + export: `exec(open('<abs path>/scripts/build_v5.py').read())`, then `e
 
 - **Wall .tox.** Not exported yet. Each .tox runs its own world, so the pools don't feed the wall across files yet.
 - **Not built yet:**
-  - Using voice pitch (only volume is used now)
+  - Tune tone bands and hit sensitivity against real iPad voices
   - Species chosen from the camera's dominant colors
   - Touchscreen control of filter and reverb on the drone
 - **iPads.** Each pool reads its own iPad over NDI (`iPad 1` / `iPad 2` by default; set in *NDI source 1 contains*).

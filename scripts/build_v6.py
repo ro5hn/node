@@ -258,7 +258,7 @@ def onValueChange(channel, sampleIndex, val, prev):
         return
     key = name[:1].upper() + name[1:].lower()
     p = getattr(parent().par, key, None)
-    if p is None or key in ('Role', 'Ndisource1', 'Ndisource2', 'Oscport'):
+    if p is None or key in ('Role', 'Ndisource1', 'Ndisource2', 'Oscport', 'Audiohost', 'Audioport'):
         return
     if p.isPulse:
         if val > 0.5:
@@ -298,6 +298,15 @@ CONFIG = {
     'drop_rate': 0.0025,      # ambient drops per frame at silence (x Audioseed, x Max cells / 40)
     'drop_rate_audio': 0.10,  # extra drops per frame at full volume
     'max_drops': 6,           # drops injecting at once
+    # Audio: subtract the room floor, map spectrum to tone, and detect transients
+    'audio': {
+        'room_secs': 25.0, 'room_reject': 1.0,
+        'tone_lo': 0.03, 'tone_hi': 0.35, 'tone_smooth': 0.5,
+        'hit_ratio': 1.8, 'hit_min': 0.08, 'hit_cooldown': 0.25,
+        'hit_drops': 3, 'hit_pulse': 0.18, 'hit_decay': 0.35,
+        'tone_size': 0.5, 'tone_lobes': 4.0, 'tone_wobble': 1.0,
+        'audio_send_hz': 30,
+    },
     # autonomous attractor: wanders through the field and pauses on newborn cells
     'magnet': {'ink': 0.0, 'section': 0.0, 'fluoro': 0.0, 'pebble': 0.0, 'watercolor': 0.0, 'ferro': 1.0},  # strength by style
     'magnet_wander': 0.05,    # wander speed
@@ -343,6 +352,8 @@ BG_GLSL += 'const float RING_WIDTH = %.4f;\n' % CONFIG['ring_width']
 BG_GLSL += 'const float CALPHA = %.3f;\nconst float MAGSTRETCH = %.3f;\nconst vec3 SPIKE = vec3(%.1f, %.3f, %.2f);\nconst vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (
     CONFIG['cell_alpha'], CONFIG['magnet_stretch'], CONFIG['spike_count'], CONFIG['spike_len'], CONFIG['spike_sharp'],
     CONFIG['breathe_period'][0], CONFIG['breathe_period'][1], CONFIG['wobble_speed'])
+BG_GLSL += 'const float TONE_LOBES = %.1f;\nconst float TONE_WOBBLE = %.1f;\n' % (
+    CONFIG['audio']['tone_lobes'], CONFIG['audio']['tone_wobble'])
 NC = CONFIG['cell_slots']
 NS = 3 * CONFIG['max_drops']      # splats in the data texture (core + 2 rims per drop)
 
@@ -619,6 +630,7 @@ void main(){
         aw *= 1.0 - 0.10 * uC.x * (0.5 - 0.5 * br);
         vec2 p = dv / (a.z * (1.0 + 0.07 * uC.x * br));
         vec4 g = texelFetch(sTD2DInputs[1], ivec2(4 * i + 2, 1), 0);
+        float t = clamp(g.w, 0.0, 1.0) - 0.5;
         if (g.z > 0.002) {   // stretch toward the magnet: teardrop, longer on the near side
             float al2 = dot(p, g.xy);
             p -= g.xy * al2 * (1.0 - 1.0 / (1.0 + MAGSTRETCH * g.z * (al2 > 0.0 ? 1.6 : 0.5)));
@@ -628,8 +640,13 @@ void main(){
         vec2 cd = vec2(cos(ang), sin(ang));
         float tw = uA.z * WOBSPEED;
         float nz = vnoise(cd * 1.3 + h.w * 40.0 + vec2(tw, -tw * 0.7)) + 0.5 * vnoise(cd * 2.9 + h.w * 71.0 - vec2(tw * 1.6, tw)) - 0.75;
-        float wob = 1.0 + (m == 3 ? 0.05 : 0.09) * sin(3.0 * ang + h.w * 6.28) * (1.0 - 0.5 * uC.y) + (m == 3 ? 0.14 : 0.24) * uC.y * nz;
-        if (m == 5) wob += SPIKE.y * uC.z * g.z * pow(0.5 + 0.5 * cos(SPIKE.x * ang + h.w * 6.28), SPIKE.z);
+        float amp = 1.0 + TONE_WOBBLE * t;
+        float wob = 1.0 + (m == 3 ? 0.05 : 0.09) * sin(3.0 * ang + h.w * 6.28) * (1.0 - 0.5 * uC.y) * amp + (m == 3 ? 0.14 : 0.24) * uC.y * nz * amp;
+        wob += 0.06 * TONE_WOBBLE * t * sin((3.0 + TONE_LOBES * t) * ang + h.w * 6.28);
+        if (m == 5) {
+            float spikes = max(1.0, SPIKE.x + round(t * 6.0));
+            wob += SPIKE.y * uC.z * g.z * pow(0.5 + 0.5 * cos(spikes * ang + h.w * 6.28), SPIKE.z);
+        }
         float dd = length(p) / wob;
         vec4 c = cell(m, p, dd, ang, h.xyz, h.w, 1.5 * spx / a.z);
         if (gw > 0.0) {
@@ -852,14 +869,44 @@ RECENT = []                                  # last landing spots, so drops spre
 MAG = {'x': 0.5, 'y': 0.5, 'k': 0.0, 'r': 0.3, 'snap': -1, 'until': -1e9}
 rng = np.random.default_rng()
 W_POOL = np.array([0.34, 0.24, 0.18, 0.13, 0.11])
+AUD = {'base': 0.0, 'tone': 0.5, 'pulse': 0.0, 'cooldown': 0.0,
+       'hits': 0, 'sent': -1e9, 'pool_hits': (0, 0), 'enabled': True,
+       'clean_input': False, 'external_hit': False}
+
+def audio_step(state, level, fast, lo, hi, dt, cfg):
+    out = dict(state)
+    dt = max(0.0, float(dt))
+    level = min(1.0, max(0.0, float(level)))
+    base = float(out.get('base', 0.0))
+    base += (level - base) * (1.0 - np.exp(-dt / max(1e-6, cfg['room_secs'])))
+    voice = level if out.get('clean_input', False) else min(1.0, max(0.0, level - cfg['room_reject'] * base))
+    tone = float(out.get('tone', 0.5))
+    if voice > 0.02:
+        raw = float(hi) / (float(lo) + float(hi) + 1e-6)
+        target = min(1.0, max(0.0, (raw - cfg['tone_lo']) / max(1e-6, cfg['tone_hi'] - cfg['tone_lo'])))
+        tone += (target - tone) * (1.0 - np.exp(-dt / max(1e-6, cfg['tone_smooth'])))
+    cooldown = max(0.0, float(out.get('cooldown', 0.0)) - dt)
+    hit = bool(out.get('enabled', True) and cooldown <= 0.0 and (
+        out.get('external_hit', False) or
+        (float(fast) > level * cfg['hit_ratio'] and float(fast) - level > cfg['hit_min'])))
+    pulse = float(out.get('pulse', 0.0)) * np.exp(-dt / max(1e-6, cfg['hit_decay']))
+    if hit:
+        cooldown = float(cfg['hit_cooldown'])
+        pulse = 1.0
+    out.update(base=float(base), voice=float(voice), tone=float(tone),
+               cooldown=float(cooldown), pulse=float(pulse), hit=hit,
+               hits=int(out.get('hits', 0)) + int(hit), external_hit=False)
+    return out
 
 def _p(n):
     return getattr(parent().par, n).eval()
 
 def reset():
     DROPS.clear(); RECENT.clear()
-    calive[:] = False; cdying[:] = False; calpha[:] = 0
+    calive[:] = False; cdying[:] = False; calpha[:] = 0; ctone[:] = 0.5
     SEED['left'] = int(CFG['wall_seed_drops'])
+    AUD.update(base=0.0, tone=0.5, pulse=0.0, cooldown=0.0, hits=0,
+               sent=-1e9, pool_hits=(0, 0), external_hit=False)
 
 def _rgb(h, rim=False):
     # camera hue -> ink colour, snapped to the mode's curated palette when Palsnap is on
@@ -880,6 +927,36 @@ def _spot(asp):
     r = np.array(RECENT)
     return c[int(np.argmax(np.min(np.linalg.norm(c[:, None, :] - r[None], axis=2), axis=1)))]
 
+def _tone_hues(pal, tone, indices):
+    lum = []
+    for h in pal:
+        r, g, b = colorsys.hsv_to_rgb(float(h) % 1.0, 0.9, 1.0)
+        lum.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
+    order = sorted(range(len(pal)), key=lambda i: lum[i])
+    shift = (1 if rng.random() < 0.5 else -1) * int(rng.random() < 0.5)
+    center = int(round(min(1.0, max(0.0, float(tone))) * (len(order) - 1)))
+    primary = order[min(len(order) - 1, max(0, center + shift))]
+    rest = []
+    for idx in list(indices)[1:] + list(indices):
+        idx = int(idx)
+        if idx != primary and idx not in rest:
+            rest.append(idx)
+        if len(rest) == 2:
+            break
+    for idx in order:
+        if idx != primary and idx not in rest:
+            rest.append(idx)
+        if len(rest) == 2:
+            break
+    return [pal[primary], pal[rest[0]], pal[rest[1]]]
+
+def _new_hues(pal, tone, wall, asp, x):
+    if wall:
+        indices = rng.permutation([0, 1, 4] if x < asp * 0.5 else [2, 3, 4])
+    else:
+        indices = rng.choice(5, 3, replace=False, p=W_POOL)
+    return _tone_hues(pal, tone, indices)
+
 def drop(x, y, hues, size=1.0, force=1.0):
     if len(DROPS) >= NSLOT:
         DROPS.pop(0)
@@ -898,17 +975,19 @@ def burst(h, x, y):
     pal = [op('palette')[i].eval() for i in range(5)]
     far = sorted(pal, key=lambda v: -abs((v - h + 0.5) % 1.0 - 0.5))
     x, y = min(0.92, max(0.08, x)), min(0.92, max(0.08, y))
-    drop(x, y, [h, far[0], (h + 0.04) % 1.0], 0.8 + k / 16.0 * 0.6, 1.6)
+    primary = _tone_hues(pal, AUD['tone'], [0, 1, 2])[0]
+    drop(x, y, [primary, far[0], (h + 0.04) % 1.0], 0.8 + k / 16.0 * 0.6, 1.6)
     for _ in range(3):                       # a few smaller cells bloom outward around it
         a = rng.random() * 6.2832
-        cell(x + 0.06 * np.cos(a), y + 0.06 * np.sin(a), [(h + rng.normal(0.0, 0.02)) % 1.0, far[0], h], 0.7, 1.0,
+        cell(x + 0.06 * np.cos(a), y + 0.06 * np.sin(a), [primary, far[0], h], 0.7, 1.0,
              (0.0007 * np.cos(a), 0.0007 * np.sin(a)))
 
 # ---- cells: living cells float in the fluid and bleed their colour into the ink. TEX row 1, 4 texels per cell:
-# (x, y, radius, alpha [>1 = birth glow]) (hue1, hue2, hue3, seed) (magnet dir x, y, hold, -) (emit r, g, b, strength)
+# (x, y, radius, alpha [>1 = birth glow]) (hue1, hue2, hue3, seed) (magnet dir x, y, hold, tone) (emit r, g, b, strength)
 NC = int(CFG['cell_slots'])
 cpos = np.zeros((NC, 2), 'f4'); cvel = np.zeros((NC, 2), 'f4')
 crad = np.zeros(NC, 'f4'); ctgt = np.zeros(NC, 'f4'); calpha = np.zeros(NC, 'f4')
+ctone = np.full(NC, 0.5, 'f4')
 chue = np.zeros((NC, 3), 'f4'); cseed = np.zeros(NC, 'f4'); cage = np.zeros(NC, 'f4'); cglow = np.zeros(NC, 'f4')
 cemit = np.zeros((NC, 3), 'f4'); cmag = np.zeros(NC, 'f4'); cmdir = np.zeros((NC, 2), 'f4')
 calive = np.zeros(NC, bool); cdying = np.zeros(NC, bool)
@@ -931,8 +1010,10 @@ def cell(x, y, hues, size=1.0, glow=0.0, v=(0.0, 0.0)):
         return
     i = free[0]
     f = float(np.clip(np.exp(rng.normal(0.0, 0.9 * CFG['size_var'])), CFG['size_min'], CFG['size_max']))
-    ctgt[i] = CFG['cell_size'] * _p('Cellsize') / 0.11 * f * size * (CFG['wall_cell_scale'] if _p('Role') == 'wall' else 1.0)
+    tone = float(AUD['tone'])
+    ctgt[i] = CFG['cell_size'] * _p('Cellsize') / 0.11 * f * size * (1.0 + CFG['audio']['tone_size'] * (0.5 - tone)) * (CFG['wall_cell_scale'] if _p('Role') == 'wall' else 1.0)
     crad[i] = ctgt[i] * 0.05
+    ctone[i] = tone
     cpos[i] = (x, y); cvel[i] = v
     chue[i] = [_hsnap(h) for h in hues]
     cemit[i] = _rgb(hues[0])
@@ -945,8 +1026,7 @@ def _cells(wall, asp, speed, pal):
     live = np.where(calive & ~cdying)[0]
     if speed > 0 and len(live) < maxn * 0.6 and rng.random() < CFG['cell_spawn'] * speed * (6 if len(live) < 5 else 1) * (4 if wall else 1):
         x, y = _spot(asp)
-        k = rng.permutation([0, 1, 4] if x < asp * 0.5 else [2, 3, 4]) if wall else rng.choice(5, 3, replace=False, p=W_POOL)
-        cell(x, y, [pal[k[0]], pal[k[1]], pal[k[2]]])
+        cell(x, y, _new_hues(pal, AUD['tone'], wall, asp, x))
         live = np.where(calive & ~cdying)[0]
     if len(live) > maxn:
         cdying[live[np.argsort(-cage[live])[:len(live) - maxn]]] = True
@@ -1016,9 +1096,9 @@ def _cells(wall, asp, speed, pal):
         calive[gone] = False; cdying[gone] = False
     a = np.where(calive, np.clip(calpha, 0, 1), 0)
     W = 4 * NC
-    TEX[1, 0:W:4, 0:2] = cpos; TEX[1, 0:W:4, 2] = crad; TEX[1, 0:W:4, 3] = a + np.where(a > 0, cglow, 0)
+    TEX[1, 0:W:4, 0:2] = cpos; TEX[1, 0:W:4, 2] = crad * (1.0 + CFG['audio']['hit_pulse'] * AUD['pulse']); TEX[1, 0:W:4, 3] = a + np.where(a > 0, cglow, 0)
     TEX[1, 1:W:4, 0:3] = chue; TEX[1, 1:W:4, 3] = cseed
-    TEX[1, 2:W:4, 0:2] = cmdir; TEX[1, 2:W:4, 2] = cmag
+    TEX[1, 2:W:4, 0:2] = cmdir; TEX[1, 2:W:4, 2] = cmag; TEX[1, 2:W:4, 3] = ctone
     TEX[1, 3:W:4, 0:3] = cemit; TEX[1, 3:W:4, 3] = CFG['cell_emit'] * a
 
 def onFrameStart(frame):
@@ -1026,10 +1106,42 @@ def onFrameStart(frame):
     asp = 4.0 if wall else 1.0
     speed = 0.0 if _p('Pause') else _p('Speed')
     CLK[0] += speed * absTime.stepSeconds
-    l = op('level1')
-    level = 0.0 if wall or not l.numChans else float(min(1.0, max(0.0, l[0].eval())))
+    dt = absTime.stepSeconds
+    now = absTime.seconds
     pal = [op('palette')[i].eval() for i in range(5)]
-    rate = _p('Audioseed') * (CFG['drop_rate'] + CFG['drop_rate_audio'] * level) * _p('Cellcount') / 40.0
+    if wall:
+        voices = [min(1.0, max(0.0, float(_p('Pool%dvoice' % i)))) for i in (1, 2)]
+        tones = [min(1.0, max(0.0, float(_p('Pool%dtone' % i)))) for i in (1, 2)]
+        total_voice = sum(voices)
+        voice = max(voices)
+        tone = (voices[0] * tones[0] + voices[1] * tones[1]) / total_voice if total_voice > 1e-6 else 0.5
+        pool_hits = tuple(int(_p('Pool%dhits' % i)) for i in (1, 2))
+        external_hit = any(cur > prev for cur, prev in zip(pool_hits, AUD['pool_hits']))
+        AUD.update(pool_hits=pool_hits, external_hit=external_hit, enabled=speed > 0, clean_input=True)
+        ratio = CFG['audio']['tone_lo'] + tone * (CFG['audio']['tone_hi'] - CFG['audio']['tone_lo'])
+        AUD.update(audio_step(AUD, voice, voice, 1.0 - ratio, ratio, dt, CFG['audio']))
+        AUD['tone'] = tone
+    else:
+        l = op('level1')
+        level = 0.0 if not l.numChans else float(min(1.0, max(0.0, l[0].eval())))
+        fast = float(op('levelfast1')[0].eval()) if op('levelfast1').numChans else 0.0
+        lo = float(op('lolvl1')[0].eval()) if op('lolvl1').numChans else 0.0
+        hi = float(op('hilvl1')[0].eval()) if op('hilvl1').numChans else 0.0
+        AUD.update(enabled=speed > 0, clean_input=False, external_hit=False)
+        AUD.update(audio_step(AUD, level, fast, lo, hi, dt, CFG['audio']))
+    voice, tone = float(AUD['voice']), float(AUD['tone'])
+    if not wall and now - AUD['sent'] >= 1.0 / CFG['audio']['audio_send_hz']:
+        pool = 1 if _p('Role') == 'pool1' else 2
+        out = op('audio_out')
+        out.sendOSC('/Pool%dvoice' % pool, [voice])
+        out.sendOSC('/Pool%dtone' % pool, [tone])
+        out.sendOSC('/Pool%dhits' % pool, [AUD['hits']])
+        AUD['sent'] = now
+    if AUD['hit'] and speed > 0:
+        for _ in range(int(CFG['audio']['hit_drops'])):
+            x, y = _spot(asp)
+            drop(x, y, _new_hues(pal, tone, wall, asp, x), 1.2, 1.2)
+    rate = _p('Audioseed') * (CFG['drop_rate'] + CFG['drop_rate_audio'] * voice) * _p('Cellcount') / 40.0
     seeding = False
     if wall and speed > 0 and SEED['left'] > 0 and len(DROPS) < NSLOT:   # startup: pour in a quick spread of drops
         SEED['left'] -= 1
@@ -1041,11 +1153,7 @@ def onFrameStart(frame):
         rate = 1e9
     if speed > 0 and len(DROPS) < NSLOT and rng.random() < rate * speed * (asp * 2.5 if wall else 1.0):
         x, y = _spot(asp)
-        if wall:      # palette = 2 hues per pool + a blend: each half of the wall takes its own pool's colours
-            k = rng.permutation([0, 1, 4] if x < asp * 0.5 else [2, 3, 4])
-        else:
-            k = rng.choice(5, 3, replace=False, p=W_POOL)
-        drop(x, y, [pal[k[0]], pal[k[1]], pal[k[2]]], CFG['wall_seed_size'] if seeding else 0.6 + 0.9 * level + 0.3 * rng.random(), 0.7 + level)
+        drop(x, y, _new_hues(pal, tone, wall, asp, x), CFG['wall_seed_size'] if seeding else 0.6 + 0.9 * voice + 0.3 * rng.random(), 0.7 + voice)
     TEX[0, 8:, :] = 0
     ttl = float(CFG['drop_frames'])
     for d in list(DROPS):
@@ -1063,7 +1171,6 @@ def onFrameStart(frame):
             rr = d['r'] * (0.35 + 0.8 * f)
             TEX[0, b + 2 * i] = (d['x'] + np.cos(a) * rr, d['y'] + np.sin(a) * rr, d['r'] * 0.5, st * 0.85)
             TEX[0, b + 2 * i + 1] = (*d['col'][i], 0.0)
-    now = absTime.seconds
     on = float(_p('Magneton'))
     MAG['r'] = float(_p('Magnetradius'))
     if on > 0.05:
@@ -1170,7 +1277,7 @@ cc = op('/template/custom_content')
 old = cc.op('ca')
 keep = {}
 if old is not None:
-    for n in ('Ndiextraips', 'Oscport', 'Ndisource1', 'Ndisource2', 'Role', 'Model', 'Cloudurl'):
+    for n in ('Ndiextraips', 'Oscport', 'Ndisource1', 'Ndisource2', 'Role', 'Model', 'Cloudurl', 'Audiohost', 'Audioport'):
         if hasattr(old.par, n):
             keep[n] = getattr(old.par, n).eval()
     old.destroy()
@@ -1275,6 +1382,12 @@ addstr(ip, 'Ndiextraips', 'NDI extra IPs (sender IPs)', keep.get('Ndiextraips', 
 addnum(ip, 'int', 'Oscport', 'OSC in port', int(keep.get('Oscport', 7001)), 1024, 65535)
 addtog(ip, 'Mirror', 'Mirror camera', True)
 addstr(ip, 'Cloudurl', 'Kiosk panel URL (empty = off)', keep.get('Cloudurl', CLOUD_URL))
+addstr(ip, 'Audiohost', 'Pool audio OSC host', keep.get('Audiohost', '127.0.0.1'))
+addnum(ip, 'int', 'Audioport', 'Pool audio OSC port', int(keep.get('Audioport', 7003)), 1024, 65535)
+for pool in (1, 2):
+    addnum(ip, 'float', 'Pool%dvoice' % pool, 'Pool %d voice' % pool, 0.0, 0, 1)
+    addnum(ip, 'float', 'Pool%dtone' % pool, 'Pool %d tone' % pool, 0.5, 0, 1)
+    addnum(ip, 'int', 'Pool%dhits' % pool, 'Pool %d hits' % pool, 0, 0, 2147483647)
 lk = ca.appendCustomPage('Look')
 addmenu(lk, 'Model', 'Model', MODELS, ['%d %s' % (i + 1, m.capitalize()) for i, m in enumerate(MODES)],
         keep.get('Model') if keep.get('Model') in MODELS else 'ink')
@@ -1361,9 +1474,30 @@ for k in (1, 2):
     P(lag, 'lag1', 0.0); P(lag, 'lag2', 0.25)
     lvl = place(ca.create(td.mathCHOP, 'level%d' % k), 3, row + 2); wire(lvl, lag)
     P(lvl, 'gain', expr=C + 'Audiogain')
+    fast_rms = place(ca.create(td.analyzeCHOP, 'fast_rms%d' % k), 1, row + 3); wire(fast_rms, au)
+    M(fast_rms, 'function', ['rmspower', 'rms'])
+    fast_lag = place(ca.create(td.lagCHOP, 'fast_lag%d' % k), 2, row + 3); wire(fast_lag, fast_rms)
+    P(fast_lag, 'lag1', 0.0); P(fast_lag, 'lag2', 0.05)
+    fast = place(ca.create(td.mathCHOP, 'levelfast%d' % k), 3, row + 3); wire(fast, fast_lag)
+    P(fast, 'gain', expr=C + 'Audiogain')
+    lo = place(ca.create(td.audiofilterCHOP, 'lo%d' % k), 0, row + 4); wire(lo, au)
+    M(lo, 'filter', ['lowpass']); M(lo, 'units', ['frequency']); P(lo, 'cutofffrequency', 300)
+    lo_rms = place(ca.create(td.analyzeCHOP, 'lo_rms%d' % k), 1, row + 4); wire(lo_rms, lo)
+    M(lo_rms, 'function', ['rmspower', 'rms'])
+    lolvl = place(ca.create(td.lagCHOP, 'lolvl%d' % k), 2, row + 4); wire(lolvl, lo_rms)
+    P(lolvl, 'lag1', 0.0); P(lolvl, 'lag2', 0.25)
+    hi = place(ca.create(td.audiofilterCHOP, 'hi%d' % k), 0, row + 5); wire(hi, au)
+    M(hi, 'filter', ['highpass']); M(hi, 'units', ['frequency']); P(hi, 'cutofffrequency', 2500)
+    hi_rms = place(ca.create(td.analyzeCHOP, 'hi_rms%d' % k), 1, row + 5); wire(hi_rms, hi)
+    M(hi_rms, 'function', ['rmspower', 'rms'])
+    hilvl = place(ca.create(td.lagCHOP, 'hilvl%d' % k), 2, row + 5); wire(hilvl, hi_rms)
+    P(hilvl, 'lag1', 0.0); P(hilvl, 'lag2', 0.25)
+    levels.append((lvl, fast, lolvl, hilvl))
     cams.append(cam)
 
 # ---- cells -> frosted glass
+audio_out = place(ca.create(td.oscoutDAT, 'audio_out'), 4, 2)
+P(audio_out, 'address', expr=C + 'Audiohost'); P(audio_out, 'port', expr=C + 'Audioport')
 data = place(ca.create(td.scriptTOP, 'cells'), 5, 0)
 P(data, 'callbacks', cells_cb.name); M(data, 'format', ['rgba32float'])
 SPD = '(0.0 if %sPause else float(%sSpeed))' % (C, C)
