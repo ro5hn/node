@@ -7,7 +7,12 @@ const S = (globalThis.NODE_KIOSK ||= { Model: 0, ...DEF, seq: 0, fseq: {}, last:
 
 // one reset per idle period, timed from the last touch on any screen (laptop polls keep it running with no tab open)
 function idleReset(now) {
-  if (!S.idle && now - S.last >= 60000) { Object.assign(S, DEF); S.seq++; for (const n in DEF) S.fseq[n] = S.seq; S.idle = true; }
+  if (S.idle || now - S.last < 60000) return;
+  S.idle = true;
+  const moved = Object.keys(DEF).filter(n => S[n] !== DEF[n]);
+  if (!moved.length) return;
+  S.seq++;
+  for (const n of moved) { S[n] = DEF[n]; S.fseq[n] = S.seq; }
 }
 
 module.exports = (req, res) => {
