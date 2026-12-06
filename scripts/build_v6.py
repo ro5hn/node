@@ -240,11 +240,61 @@ CONFIG = {
     'wobble_speed': 0.22,
     'drift': 0.5,         # Tune page: slow current that carries the whole colony
     'drift_scale': 2.2, 'drift_speed': 0.02,
+    # fluid dye layer under the cells (GPU advection); strength per style mode, 0 = off
+    'dye': {'ink': 0.0, 'section': 0.0, 'fluoro': 0.0, 'pebble': 0.0, 'watercolor': 0.55},
+    'dye_amount': 1.0,    # Tune page: master dye strength
+    'dye_emit': 0.05,     # how fast a cell stains the fluid under it
+    'dye_decay': 0.006,   # share of the dye lost per frame
+    'dye_flow': 1.0,      # Tune page: how fast the dye swirls
+    'dye_res': 384,       # sim height in pixels
 }
-MODES = ('ink', 'section', 'fluoro', 'pebble', 'watercolor')
-BG_GLSL = ('const vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (CONFIG['breathe_period'] + (CONFIG['wobble_speed'],))) + 'const vec3 BG[5] = vec3[5](' + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
+MODES = tuple(CONFIG['bg'])
+NM = len(MODES)
+def _farr(name, vals):
+    return 'const float %s[%d] = float[%d](%s);\n' % (name, len(vals), len(vals), ', '.join('%.4f' % v for v in vals))
+BG_GLSL = ('const vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (CONFIG['breathe_period'] + (CONFIG['wobble_speed'],))) + 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n' + _farr('DYE', [CONFIG['dye'][m] for m in MODES])
 
-CELLS_GLSL = r'''// Cells. Data texture in1: texel 2i = (x, y, radius, alpha), 2i+1 = (hue1, hue2, hue3, seed)
+DYE_GLSL = r'''// Fluid dye: in0 = last frame's dye (feedback), in1 = cell data. Curl-noise flow advects the dye,
+// cells swirl it and stain it with their colour. rgb = premultiplied colour, a = density.
+uniform vec4 uD;   // aspect, time, emit, flow
+uniform vec4 uE;   // decay, cell slots, speed, on
+out vec4 fragColor;
+''' + HELPERS + PAL_GLSL + r'''
+float psi(vec2 q){ return vnoise(q * 3.0 + uD.y * 0.05) + 0.5 * vnoise(q * 7.0 - uD.y * 0.08); }
+void main(){
+    if (uE.w < 0.5) { fragColor = vec4(0.0); return; }
+    vec2 uv = vUV.st;
+    float asp = uD.x;
+    vec2 q = vec2(uv.x * asp, uv.y);
+    float e = 0.01;
+    vec2 v = vec2(psi(q + vec2(0.0, e)) - psi(q - vec2(0.0, e)), psi(q - vec2(e, 0.0)) - psi(q + vec2(e, 0.0))) / (2.0 * e) * 0.0012 * uD.w;
+    vec4 acc = vec4(0.0);
+    int n = int(uE.y);
+    for (int i = 0; i < n; i++) {
+        vec4 a = texelFetch(sTD2DInputs[1], ivec2(4 * i, 0), 0);
+        if (a.w <= 0.001 || a.z <= 0.0) continue;
+        vec2 dv = q - a.xy;
+        float d = length(dv) / a.z;
+        if (d > 2.6) continue;
+        vec4 h = texelFetch(sTD2DInputs[1], ivec2(4 * i + 1, 0), 0);
+        v += vec2(-dv.y, dv.x) / a.z * 0.0005 * uD.w * exp(-d * d) * (h.w > 0.5 ? 1.0 : -1.0);
+        float w = (1.0 - smoothstep(0.45, 1.05, d)) * min(a.w, 1.0);
+        acc += vec4(hsv2rgb(vec3(d < 0.5 ? h.y : h.x, 0.8, 1.0)) * w, w);
+    }
+    vec2 st = uv - v * vec2(1.0 / asp, 1.0) * uE.z;
+    vec2 px = 1.0 / uTD2DInfos[0].res.zw;
+    vec4 c = texture(sTD2DInputs[0], st);
+    vec4 nb = 0.25 * (texture(sTD2DInputs[0], st + vec2(px.x, 0.0)) + texture(sTD2DInputs[0], st - vec2(px.x, 0.0))
+                    + texture(sTD2DInputs[0], st + vec2(0.0, px.y)) + texture(sTD2DInputs[0], st - vec2(0.0, px.y)));
+    c = mix(c, nb, 0.12) * (1.0 - uE.x * uE.z);
+    if (acc.a > 0.0) c = mix(c, vec4(acc.rgb / acc.a, 1.0), clamp(acc.a, 0.0, 1.0) * uD.z * uE.z);
+    fragColor = max(c, 0.0);
+}
+'''
+
+CELLS_GLSL = r'''// Cells. in0 = data texture, row 0, 4 texels per cell: (x, y, radius, alpha) (hue1, hue2, hue3, seed)
+// (reserved) (reserved); row 1 = globals. in1 = fluid dye.
+uniform vec4 uC;   // dye amount
 uniform vec4 uA;   // model (0-4), aspect, time, cell slots
 uniform vec4 uB;   // background grain, background texture, breathe, wobble
 out vec4 fragColor;
@@ -341,15 +391,23 @@ void main(){
     float asp = uA.y;
     vec2 q = vec2(vUV.s * asp, vUV.t);
     vec3 col = background(m, q);
+    float dyeK = DYE[m] * uC.x;
+    if (dyeK > 0.0) {
+        vec4 dy = texture(sTD2DInputs[1], vUV.st);
+        vec3 dc = dy.rgb / max(dy.a, 1e-3);
+        float da = clamp(dy.a, 0.0, 1.0) * dyeK;
+        if (dot(BG[m], vec3(0.333)) > 0.5) col *= mix(vec3(1.0), mix(dc, vec3(1.0), 0.25), da);   // paper: pigment stains
+        else col = mix(col, dc * 0.55, da * 0.8) + dc * da * 0.12;                                 // dark: ink in liquid
+    }
     float px = 1.0 / uTDOutputInfo.res.w;
     int n = int(uA.w);
     for (int i = 0; i < n; i++) {
-        vec4 a = texelFetch(sTD2DInputs[0], ivec2(2 * i, 0), 0);
+        vec4 a = texelFetch(sTD2DInputs[0], ivec2(4 * i, 0), 0);
         if (a.w <= 0.001 || a.z <= 0.0) continue;
         float aw = min(a.w, 1.0), gw = max(a.w - 1.0, 0.0);   // alpha above 1 = burst glow
         vec2 dv = q - a.xy;
         if (dot(dv, dv) > a.z * a.z * 2.6) continue;
-        vec4 h = texelFetch(sTD2DInputs[0], ivec2(2 * i + 1, 0), 0);
+        vec4 h = texelFetch(sTD2DInputs[0], ivec2(4 * i + 1, 0), 0);
         float br = sin(uA.z * 6.2832 / mix(BREATHE.x, BREATHE.y, fract(h.w * 37.7)) + h.w * 91.0);   // own period and phase
         aw *= 1.0 - 0.10 * uB.z * (0.5 - 0.5 * br);
         vec2 p = dv / (a.z * (1.0 + 0.07 * uB.z * br));
@@ -569,7 +627,7 @@ pos = np.zeros((N, 2), 'f4'); vel = np.zeros((N, 2), 'f4')
 rad = np.zeros(N, 'f4'); tgt = np.zeros(N, 'f4'); alpha = np.zeros(N, 'f4')
 hue = np.zeros((N, 3), 'f4'); seed = np.zeros(N, 'f4'); age = np.zeros(N, 'f4'); glow = np.zeros(N, 'f4')
 alive = np.zeros(N, bool); dying = np.zeros(N, bool)
-TEX = np.zeros((1, 2 * N, 4), 'f4')
+TEX = np.zeros((2, 4 * N, 4), 'f4')   # row 0: 4 texels per cell; row 1: globals (attractor, bubbles)
 STAT = {'count': 0, 'cover': 0.0}
 W_POOL = np.array([0.34, 0.24, 0.18, 0.13, 0.11])
 
@@ -715,8 +773,8 @@ def onFrameStart(frame):
         gone = idx[dying[idx] & (alpha[idx] <= 0)]
         alive[gone] = False; dying[gone] = False
     a = np.where(alive, np.clip(alpha, 0, 1), 0)
-    TEX[0, 0::2, 0] = pos[:, 0]; TEX[0, 0::2, 1] = pos[:, 1]; TEX[0, 0::2, 2] = rad; TEX[0, 0::2, 3] = a + np.where(a > 0, glow, 0)
-    TEX[0, 1::2, 0:3] = hue; TEX[0, 1::2, 3] = seed
+    TEX[0, 0::4, 0] = pos[:, 0]; TEX[0, 0::4, 1] = pos[:, 1]; TEX[0, 0::4, 2] = rad; TEX[0, 0::4, 3] = a + np.where(a > 0, glow, 0)
+    TEX[0, 1::4, 0:3] = hue; TEX[0, 1::4, 3] = seed
     STAT['count'] = int(alive.sum())
     STAT['cover'] = float((np.pi * rad ** 2 * a).sum() / asp)
     op('cells').cook(force=True)
@@ -892,6 +950,8 @@ addnum(tn, 'float', 'Sizevar', 'Size variation', CONFIG['size_var'], 0, 1)
 addnum(tn, 'float', 'Breathe', 'Breathing', CONFIG['breathe'], 0, 1)
 addnum(tn, 'float', 'Wobble', 'Edge wobble', CONFIG['wobble'], 0, 1)
 addnum(tn, 'float', 'Drift', 'Colony drift', CONFIG['drift'], 0, 1)
+addnum(tn, 'float', 'Dye', 'Fluid dye amount', CONFIG['dye_amount'], 0, 1)
+addnum(tn, 'float', 'Dyeflow', 'Fluid dye flow', CONFIG['dye_flow'], 0, 3)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
@@ -911,6 +971,7 @@ def cdat(name, text, x, y, optype=td.textDAT):
 
 hist_frag = cdat('hist_frag', HIST, 0, -1)
 cells_frag = cdat('cells_frag', CELLS_GLSL, 1, -1)
+dye_frag = cdat('dye_frag', DYE_GLSL, 1, -3)
 glass_frag = cdat('glass_frag', GLASS, 2, -1)
 proof_frag = cdat('proof_frag', PROOF, 3, -1)
 cells_cb = cdat('cells_script', CELLS_TOP, 3, -1)
@@ -954,11 +1015,23 @@ for k in (1, 2):
 # ---- cells -> frosted glass
 data = place(ca.create(td.scriptTOP, 'cells'), 5, 0)
 P(data, 'callbacks', cells_cb.name); M(data, 'format', ['rgba32float'])
-cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, data)
+DYEON = "(1 if %sDye > 0 and %r[%sModel.menuIndex] > 0 else 0)" % (C, [CONFIG['dye'][m] for m in MODES], C)
+dz = place(ca.create(td.constantTOP, 'dye_zero'), 5, 2); res(dz, 8, 8); M(dz, 'format', ['rgba16float'])
+for ch in ('colorr', 'colorg', 'colorb', 'alpha'):
+    P(dz, ch, 0)
+dfb = place(ca.create(td.feedbackTOP, 'dye_fb'), 5, 3); wire(dfb, dz)
+dy = place(ca.create(td.glslTOP, 'dye'), 6, 3); wire(dy, dfb, data)
+P(dy, 'pixeldat', dye_frag.name); M(dy, 'format', ['rgba16float']); M(dy, 'inputfiltertype', ['linear']); M(dy, 'inputextenduv', ['hold'])
+res(dy, "int(%d * %s) if %s else 8" % (CONFIG['dye_res'], ASP, DYEON), "%d if %s else 8" % (CONFIG['dye_res'], DYEON))
+uniforms(dy, [('uD', [ASP, 'absTime.seconds', CONFIG['dye_emit'], C + 'Dyeflow']),
+              ('uE', [CONFIG['dye_decay'], CONFIG['slots'], '0.0 if %sPause else float(%sSpeed)' % (C, C), DYEON])])
+P(dfb, 'top', dy.name)
+cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, data, dy)
 P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed'])
 res(cg, "max(1, int(op('../resolution')[0] / 2))", "max(1, int(op('../resolution')[1] / 2))")
 uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', CONFIG['slots']]),
-              ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Breathe', C + 'Wobble'])])
+              ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Breathe', C + 'Wobble']),
+              ('uC', [C + 'Dye', 0, 0, 0])])
 bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + GLASSV)
 ds = place(ca.create(td.resolutionTOP, 'glass_small'), 7, 2); wire(ds, cg)
 res(ds, "max(1, int(op('../resolution')[0] / 8))", "max(1, int(op('../resolution')[1] / 8))")
