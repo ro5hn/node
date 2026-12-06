@@ -438,9 +438,9 @@ def onResponse(webClientDAT, statusCode, headerDict, data, id):
     prev = m.fetch('cloud_seq', 0) or 0
     if seq < prev:
         prev = 0  # relay restarted
+    m.store('cloud_seq', seq)
     if seq == prev:
         return
-    m.store('cloud_seq', seq)
     # apply only fields a visitor (or the idle reset) wrote since the last poll
     k = op('kiosk_cb').module
     for n, s in (j.get('fseq') or {}).items():
