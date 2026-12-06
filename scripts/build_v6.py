@@ -1141,8 +1141,10 @@ def onFrameStart(frame):
         out.sendOSC('/Pool%dtone' % pool, [tone])
         out.sendOSC('/Pool%dhits' % pool, [AUD['hits']])
         AUD['sent'] = now
-    if AUD['hit'] and speed > 0:
-        for _ in range(int(CFG['audio']['hit_drops'])):
+    audio_seed = _p('Audioseed')
+    if AUD['hit'] and speed > 0 and audio_seed > 0.01:
+        hit_drops = max(1, int(round(CFG['audio']['hit_drops'] * audio_seed / 0.6)))
+        for _ in range(hit_drops):
             x, y = _spot(asp)
             drop(x, y, _new_hues(pal, tone, wall, asp, x), 1.2, 1.2)
     rate = _p('Audioseed') * (CFG['drop_rate'] + CFG['drop_rate_audio'] * voice) * _p('Cellcount') / 40.0
