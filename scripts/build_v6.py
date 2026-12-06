@@ -442,11 +442,12 @@ def locate(h):
     mx = a.max(2); d = mx - a.min(2) + 1e-6
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
     hh = np.where(mx == r, ((g - b) / d) % 6.0, np.where(mx == g, (b - r) / d + 2.0, (r - g) / d + 4.0)) / 6.0
-    m = (np.abs((hh - h + 0.5) % 1.0 - 0.5) < 0.05) & (d > 0.15)
+    m = (np.abs((hh - h + 0.5) % 1.0 - 0.5) < 0.05) & (d > 0.02)
     if m.sum() < 3:
         return 0.5, 0.5
     ys, xs = np.nonzero(m)
-    u = (xs.mean() + 0.5) / a.shape[1]; v = (ys.mean() + 0.5) / a.shape[0]
+    w = d[ys, xs]                 # chroma-weighted, like the histogram, so dim colours still count
+    u = ((xs + 0.5) * w).sum() / w.sum() / a.shape[1]; v = ((ys + 0.5) * w).sum() / w.sum() / a.shape[0]
     cam = op('ndi_in1')
     ar = cam.height / max(1, cam.width)
     if ar <= 1.0:
@@ -502,7 +503,9 @@ def onFrameStart(frame):
     else:
         pk = peaks(op('hist1')) if has1 else []
         tgt = fill(pk, 5, DEFAULT)
-        h = detect(pk, absTime.seconds) if has1 else None
+        cp = parent().par
+        live = has1 and cp.Burst.eval() > 0 and not cp.Pause.eval() and cp.Speed.eval() > 0
+        h = detect(pk, absTime.seconds) if live else None
         if h is not None:
             op('cells_exec').module.burst(h, *locate(h))
     pal = op('palette')
@@ -561,7 +564,7 @@ def _spawn(wall, asp, side, pal, level):
 def burst(h, x, y):
     # a cluster of new cells in the camera's new colour, blooming outward from (x, y)
     k = int(_p('Burst'))
-    if _p('Role') == 'wall' or k <= 0 or _p('Pause'):
+    if _p('Role') == 'wall' or k <= 0 or _p('Pause') or _p('Speed') <= 0:
         return
     for i in np.where(~alive)[0][:k]:
         a = rng.random() * 6.2832; r = 0.02 + 0.08 * np.sqrt(rng.random())
