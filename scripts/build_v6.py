@@ -660,8 +660,7 @@ def onFrameStart(frame):
         gone = idx[dying[idx] & (alpha[idx] <= 0)]
         alive[gone] = False; dying[gone] = False
     a = np.where(alive, np.clip(alpha, 0, 1), 0)
-    a = a + np.where(a > 0, glow, 0)
-    TEX[0, 0::2, 0] = pos[:, 0]; TEX[0, 0::2, 1] = pos[:, 1]; TEX[0, 0::2, 2] = rad; TEX[0, 0::2, 3] = a
+    TEX[0, 0::2, 0] = pos[:, 0]; TEX[0, 0::2, 1] = pos[:, 1]; TEX[0, 0::2, 2] = rad; TEX[0, 0::2, 3] = a + np.where(a > 0, glow, 0)
     TEX[0, 1::2, 0:3] = hue; TEX[0, 1::2, 3] = seed
     STAT['count'] = int(alive.sum())
     STAT['cover'] = float((np.pi * rad ** 2 * a).sum() / asp)
