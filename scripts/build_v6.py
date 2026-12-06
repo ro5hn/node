@@ -762,8 +762,11 @@ def onFrameStart(frame):
     pal = [op('palette')[i].eval() for i in range(5)]
     rate = _p('Audioseed') * (CFG['drop_rate'] + CFG['drop_rate_audio'] * level) * _p('Cellcount') / 40.0
     if speed > 0 and len(DROPS) < NSLOT and rng.random() < rate * speed * (asp * 2.5 if wall else 1.0):
-        k = rng.choice(5, 3, replace=False, p=W_POOL)
         x, y = _spot(asp)
+        if wall:      # palette = 2 hues per pool + a blend: each half of the wall takes its own pool's colours
+            k = rng.permutation([0, 1, 4] if x < asp * 0.5 else [2, 3, 4])
+        else:
+            k = rng.choice(5, 3, replace=False, p=W_POOL)
         drop(x, y, [pal[k[0]], pal[k[1]], pal[k[2]]], 0.6 + 0.9 * level + 0.3 * rng.random(), 0.7 + level)
     TEX[0, 8:, :] = 0
     ttl = float(CFG['drop_frames'])
