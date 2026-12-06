@@ -111,8 +111,8 @@ The laptop rig also listens on port 7000 for TouchOSC. Values there are 0–1 an
 
 | File | Size | NDI in | NDI out | OSC |
 |---|---|---|---|---|
-| `node_bio_pool1.tox` | 1600×1600 | iPad (video + audio) | `NODE_POOL1` (800×800) | 7001 |
-| `node_bio_pool2.tox` | 1600×1600 | iPad (video + audio) | `NODE_POOL2` (800×800) | 7002 |
+| `node_bio_pool1.tox` | 1600×1600 | `roshan laptop` NDI (video + audio) | `NODE_POOL1` (800×800) | 7001 |
+| `node_bio_pool2.tox` | 1600×1600 | `roshan laptop` NDI (video + audio) | `NODE_POOL2` (800×800) | 7002 |
 | `node_bio_wall.tox` | 8640×2160 | `NODE_POOL1`, `NODE_POOL2` | – | 7003 |
 
 Transformation engine:
