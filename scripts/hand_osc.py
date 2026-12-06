@@ -29,6 +29,7 @@ Run:
 Keys in the preview window: q = quit, r = reset view, m = toggle mirror.
 """
 import argparse
+import atexit
 import math
 import os
 import sys
@@ -207,6 +208,12 @@ def main():
         running_mode=vision.RunningMode.VIDEO, num_hands=1,
         min_hand_detection_confidence=0.5, min_hand_presence_confidence=0.5, min_tracking_confidence=0.5))
     clients = [SimpleUDPClient(a.host, int(p)) for p in a.ports.split(',') if p.strip()]
+
+    def release():      # on quit (q or Ctrl-C): no hand, no magnet, so the hint fades and the fluid lets go
+        for c in clients:
+            for name in ('magneton', 'handon', 'gesture'):
+                c.send_message('/' + name, 0.0)
+    atexit.register(release)
     cap = cv2.VideoCapture(a.camera)
     if not cap.isOpened():
         sys.exit('[hand] cannot open camera %d (macOS: allow Camera access for your terminal app)' % a.camera)
