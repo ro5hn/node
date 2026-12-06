@@ -714,9 +714,9 @@ for k in (1, 2):
     P(cam, 'index', expr="1 if (op('ndi_in%d').width > 160 and not op('ndi_in%d').errors()) else 0" % (k, k))
     small = place(ca.create(td.resolutionTOP, 'small%d' % k), 2, row); wire(small, cam); res(small, 64, 36)
     hist = place(ca.create(td.glslTOP, 'hist%d' % k), 3, row); wire(hist, small)
-    P(hist, 'pixeldat', hist_frag.path); res(hist, 36, 1); M(hist, 'format', ['rgba32float'])
+    P(hist, 'pixeldat', hist_frag.name); res(hist, 36, 1); M(hist, 'format', ['rgba32float'])
     au = place(ca.create(td.audiondiCHOP, 'ndi_audio%d' % k), 0, row + 2)
-    P(au, 'ndiintop', n.path)
+    P(au, 'ndiintop', n.name)
     rms = place(ca.create(td.analyzeCHOP, 'rms%d' % k), 1, row + 2); wire(rms, au)
     M(rms, 'function', ['rmspower', 'rms'])
     lag = place(ca.create(td.lagCHOP, 'lag%d' % k), 2, row + 2); wire(lag, rms)
@@ -727,9 +727,9 @@ for k in (1, 2):
 
 # ---- cells -> frosted glass
 data = place(ca.create(td.scriptTOP, 'cells'), 5, 0)
-P(data, 'callbacks', cells_cb.path); M(data, 'format', ['rgba32float'])
+P(data, 'callbacks', cells_cb.name); M(data, 'format', ['rgba32float'])
 cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, data)
-P(cg, 'pixeldat', cells_frag.path); M(cg, 'format', ['rgba8fixed'])
+P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed'])
 res(cg, "max(1, int(op('../resolution')[0] / 2))", "max(1, int(op('../resolution')[1] / 2))")
 uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', 96])])
 bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + C + 'Glass')
@@ -739,12 +739,12 @@ bw = place(ca.create(td.blurTOP, 'glass_wide'), 7, 3); wire(bw, ds); P(bw, 'size
 for b in (bl, bw):
     M(b, 'extend', ['mirror'])
 gl = place(ca.create(td.glslTOP, 'glass'), 8, 0); wire(gl, cg, bl, bw)
-P(gl, 'pixeldat', glass_frag.path); M(gl, 'format', ['rgba8fixed']); M(gl, 'inputfiltertype', ['linear']); M(gl, 'inputextenduv', ['mirror'])
+P(gl, 'pixeldat', glass_frag.name); M(gl, 'format', ['rgba8fixed']); M(gl, 'inputfiltertype', ['linear']); M(gl, 'inputextenduv', ['mirror'])
 res(gl, "op('../resolution')[0]", "op('../resolution')[1]")
 uniforms(gl, [('uG', [C + 'Glass', C + 'Grain', 'absTime.seconds', C + 'Model.menuIndex']),
               ('uS', [ASP, 'float(%sShowinputs.eval())' % C, 'float(%sMirror.eval())' % C])])
 pr = place(ca.create(td.glslTOP, 'proof'), 8, -1); wire(pr, gl, cams[0])
-P(pr, 'pixeldat', proof_frag.path); M(pr, 'format', ['rgba8fixed'])
+P(pr, 'pixeldat', proof_frag.name); M(pr, 'format', ['rgba8fixed'])
 res(pr, "op('../resolution')[0]", "op('../resolution')[1]")
 uniforms(pr, [('uS', [ASP, 'float(%sShowinputs.eval())' % C, 'float(%sMirror.eval())' % C])])
 out_top = place(ca.create(td.outTOP, 'out1'), 9, 0); wire(out_top, pr)
@@ -773,12 +773,12 @@ out_chop = place(ca.create(td.outCHOP, 'out2'), 8, 4); wire(out_chop, mrg)
 osc_in = place(ca.create(td.oscinCHOP, 'osc_in'), 0, 7)
 P(osc_in, 'port', expr=C + 'Oscport')
 oe = cdat('osc_exec', OSC_RAW, 1, 7, td.chopexecuteDAT)
-P(oe, 'chop', osc_in.path)
+P(oe, 'chop', osc_in.name)
 for t in ('offtoon', 'whileon', 'ontooff', 'whileoff'):
     P(oe, t, False)
 P(oe, 'valuechange', True)
 pe = cdat('reset_exec', RESET, 2, 7, td.parameterexecuteDAT)
-P(pe, 'op', ca.path); P(pe, 'pars', 'Reset Role'); P(pe, 'onpulse', True); P(pe, 'valuechange', True); P(pe, 'custom', True)
+P(pe, 'op', '..'); P(pe, 'pars', 'Reset Role'); P(pe, 'onpulse', True); P(pe, 'valuechange', True); P(pe, 'custom', True)
 
 for c in ca.outputConnectors:
     try:
