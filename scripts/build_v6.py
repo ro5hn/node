@@ -982,11 +982,10 @@ def burst(h, x, y):
     pal = [op('palette')[i].eval() for i in range(5)]
     far = sorted(pal, key=lambda v: -abs((v - h + 0.5) % 1.0 - 0.5))
     x, y = min(0.92, max(0.08, x)), min(0.92, max(0.08, y))
-    primary = _tone_hues(pal, AUD['tone'], [0, 1, 2], list(range(5)))[0]
-    drop(x, y, [primary, far[0], (h + 0.04) % 1.0], 0.8 + k / 16.0 * 0.6, 1.6)
+    drop(x, y, [h, far[0], (h + 0.04) % 1.0], 0.8 + k / 16.0 * 0.6, 1.6)
     for _ in range(3):                       # a few smaller cells bloom outward around it
         a = rng.random() * 6.2832
-        cell(x + 0.06 * np.cos(a), y + 0.06 * np.sin(a), [primary, far[0], h], 0.7, 1.0,
+        cell(x + 0.06 * np.cos(a), y + 0.06 * np.sin(a), [(h + rng.normal(0.0, 0.02)) % 1.0, far[0], h], 0.7, 1.0,
              (0.0007 * np.cos(a), 0.0007 * np.sin(a)))
 
 # ---- cells: living cells float in the fluid and bleed their colour into the ink. TEX row 1, 4 texels per cell:
