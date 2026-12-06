@@ -842,6 +842,7 @@ NSLOT = int(CFG['max_drops'])
 SEED = {'left': int(CFG['wall_seed_drops'])}
 TEX = np.zeros((2, max(64, 4 * int(CFG['cell_slots'])), 4), 'f4')
 STAT = {'count': 0, 'cover': 0.0, 'hint': 0.0}
+CLK = [0.0]   # show clock: stops on Pause, follows Speed
 DROPS = []                                   # active drops, oldest first
 RECENT = []                                  # last landing spots, so drops spread out
 MAG = {'x': 0.5, 'y': 0.5, 'k': 0.0, 'r': 0.3}
@@ -928,7 +929,7 @@ def cell(x, y, hues, size=1.0, glow=0.0, v=(0.0, 0.0)):
         return
     i = free[0]
     f = float(np.clip(np.exp(rng.normal(0.0, 0.9 * CFG['size_var'])), CFG['size_min'], CFG['size_max']))
-    ctgt[i] = CFG['cell_size'] * f * size * (CFG['wall_cell_scale'] if _p('Role') == 'wall' else 1.0)
+    ctgt[i] = CFG['cell_size'] * _p('Cellsize') / 0.11 * f * size * (CFG['wall_cell_scale'] if _p('Role') == 'wall' else 1.0)
     crad[i] = ctgt[i] * 0.05
     cpos[i] = (x, y); cvel[i] = v
     chue[i] = [_hsnap(h) for h in hues]
@@ -1037,6 +1038,7 @@ def onFrameStart(frame):
     wall = _p('Role') == 'wall'
     asp = 4.0 if wall else 1.0
     speed = 0.0 if _p('Pause') else _p('Speed')
+    CLK[0] += speed / 60.0
     l = op('level1')
     level = 0.0 if wall or not l.numChans else float(min(1.0, max(0.0, l[0].eval())))
     pal = [op('palette')[i].eval() for i in range(5)]
@@ -1378,7 +1380,7 @@ P(dfb, 'top', dy.name)
 cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, dy, data)
 P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed']); M(cg, 'inputfiltertype', ['linear']); M(cg, 'inputextenduv', ['hold'])
 res(cg, "op('../resolution')[0]", "op('../resolution')[1]")   # full resolution: crisp on the big screen
-uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', 0]),
+uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, "op('cells_exec').module.CLK[0]", 0]),
               ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Gloss', C + 'Detail']),
               ('uW', [C + 'Zoom', C + 'Viewx', C + 'Viewy', ROLE]),
               ('uC', [CONFIG['breathe'], CONFIG['wobble'], 1.0, NC])])
