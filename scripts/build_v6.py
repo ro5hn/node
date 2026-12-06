@@ -224,13 +224,29 @@ CONFIG = {
            'pebble': (0.085, 0.095, 0.110), 'watercolor': (0.950, 0.920, 0.850)},
     'bg_grain': 0.6,      # Tune page: fine grain in the empty space
     'bg_texture': 0.7,    # Tune page: agar mottling / veins / paper fibres
+    # placement and size
+    'slots': 160,         # hard limit on cells per surface (shader loop length)
+    'density': 2.2,       # Tune page: multiplies the panel's Max cells (24-56 -> 53-123) and shrinks cells to fit
+    'size_var': 0.5,      # Tune page: spread of cell sizes (0 = all equal, 1 = a few giants among many small)
+    'size_min': 0.35, 'size_max': 2.4,   # clamp on the random size factor
+    'grow_rate': 0.004,   # share of the remaining growth per frame (smaller = slower growth)
+    'place_tries': 30,    # best-candidate (Poisson-disc style) samples per new cell
+    'repel_range': 1.45,  # soft repulsion reaches this many contact distances
+    'repel_force': 0.00002,
+    # life
+    'breathe': 0.5,       # Tune page: size/opacity pulse, each cell on its own 4-8 s period
+    'breathe_period': (4.0, 8.0),
+    'wobble': 0.6,        # Tune page: amoeba edge movement
+    'wobble_speed': 0.22,
+    'drift': 0.5,         # Tune page: slow current that carries the whole colony
+    'drift_scale': 2.2, 'drift_speed': 0.02,
 }
 MODES = ('ink', 'section', 'fluoro', 'pebble', 'watercolor')
-BG_GLSL = 'const vec3 BG[5] = vec3[5](' + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
+BG_GLSL = ('const vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (CONFIG['breathe_period'] + (CONFIG['wobble_speed'],))) + 'const vec3 BG[5] = vec3[5](' + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
 
 CELLS_GLSL = r'''// Cells. Data texture in1: texel 2i = (x, y, radius, alpha), 2i+1 = (hue1, hue2, hue3, seed)
 uniform vec4 uA;   // model (0-4), aspect, time, cell slots
-uniform vec4 uB;   // background grain, background texture
+uniform vec4 uB;   // background grain, background texture, breathe, wobble
 out vec4 fragColor;
 ''' + HELPERS + PAL_GLSL + BG_GLSL + r'''
 vec2 vor(vec2 p){
@@ -332,12 +348,17 @@ void main(){
         if (a.w <= 0.001 || a.z <= 0.0) continue;
         float aw = min(a.w, 1.0), gw = max(a.w - 1.0, 0.0);   // alpha above 1 = burst glow
         vec2 dv = q - a.xy;
-        if (dot(dv, dv) > a.z * a.z * 2.0) continue;
+        if (dot(dv, dv) > a.z * a.z * 2.6) continue;
         vec4 h = texelFetch(sTD2DInputs[0], ivec2(2 * i + 1, 0), 0);
-        vec2 p = dv / a.z;
+        float br = sin(uA.z * 6.2832 / mix(BREATHE.x, BREATHE.y, fract(h.w * 37.7)) + h.w * 91.0);   // own period and phase
+        aw *= 1.0 - 0.10 * uB.z * (0.5 - 0.5 * br);
+        vec2 p = dv / (a.z * (1.0 + 0.07 * uB.z * br));
         if (m == 3) p = vec2(p.x * 0.65, p.y * 1.1);
         float ang = atan(p.y, p.x);
-        float wob = 1.0 + (m == 3 ? 0.03 : 0.06) * sin(3.0 * ang + h.w * 6.28) + 0.04 * sin(5.0 * ang + h.w * 17.0 + uA.z * 0.4);
+        vec2 cd = vec2(cos(ang), sin(ang));
+        float tw = uA.z * WOBSPEED;
+        float nz = vnoise(cd * 1.3 + h.w * 40.0 + vec2(tw, -tw * 0.7)) + 0.5 * vnoise(cd * 2.9 + h.w * 71.0 - vec2(tw * 1.6, tw)) - 0.75;
+        float wob = 1.0 + (m == 3 ? 0.05 : 0.09) * sin(3.0 * ang + h.w * 6.28) * (1.0 - 0.5 * uB.w) + (m == 3 ? 0.14 : 0.24) * uB.w * nz;
         float d = length(p) / wob;
         vec4 c = cell(m, p, d, ang, h.xyz, h.w, 1.5 * px / a.z);
         if (gw > 0.0) {
@@ -540,9 +561,9 @@ def onFrameStart(frame):
     return
 '''
 
-CELLS_PY = r'''# Cell life: volume -> spawn rate and size; cells grow, drift, pack, fade. TEX feeds the cells Script TOP.
+CELLS_PY = 'CFG = %r\n' % CONFIG + r'''# Cell life: volume -> spawn rate and size; cells grow, drift, pack, fade. TEX feeds the cells Script TOP.
 import numpy as np
-N = 96
+N = int(CFG['slots'])
 rng = np.random.default_rng()
 pos = np.zeros((N, 2), 'f4'); vel = np.zeros((N, 2), 'f4')
 rad = np.zeros(N, 'f4'); tgt = np.zeros(N, 'f4'); alpha = np.zeros(N, 'f4')
@@ -555,10 +576,15 @@ W_POOL = np.array([0.34, 0.24, 0.18, 0.13, 0.11])
 def _p(n):
     return getattr(parent().par, n).eval()
 
+def _size():
+    # log-normal size factor: many small cells, a few large; scaled down as the colony gets denser
+    f = float(np.clip(np.exp(rng.normal(0.0, 0.9 * _p('Sizevar'))), CFG['size_min'], CFG['size_max']))
+    return f
+
 def reset():
     alive[:] = False; dying[:] = False; alpha[:] = 0
 
-GAP = 1.12      # collision radius vs drawn radius (covers the wobbly membrane)
+GAP = 1.18      # collision radius vs drawn radius (covers the wobbly membrane)
 BOUNCE = 0.85
 
 def _spawn(wall, asp, side, pal, level):
@@ -569,15 +595,15 @@ def _spawn(wall, asp, side, pal, level):
     if wall:
         p = np.array([(side * 0.5 + 0.05 + rng.random() * 0.4) * asp, -0.1], 'f4')
     else:
-        c = (rng.random((10, 2)) * 0.8 + 0.1).astype('f4')
+        c = (rng.random((int(CFG['place_tries']), 2)) * 0.9 + 0.05).astype('f4')
         if alive.any():
             gap = np.min(np.linalg.norm(c[:, None, :] - pos[alive][None], axis=2) - rad[alive][None], axis=1)
             p = c[int(np.argmax(gap))]
         else:
             p = c[0]
     pos[i] = p; vel[i] = 0
-    tgt[i] = _p('Cellsize') * (0.45 + 1.3 * level + 0.35 * rng.random()) * (1.6 if wall else 1.0)
-    rad[i] = tgt[i] * 0.05
+    tgt[i] = _p('Cellsize') * _size() * (0.75 + 0.9 * level) * (1.6 if wall else 1.0) / np.sqrt(max(0.3, _p('Density')))
+    rad[i] = tgt[i] * 0.04
     if wall:
         k = rng.permutation([0, 1, 4] if side == 0 else [2, 3, 4])
     else:
@@ -595,7 +621,7 @@ def burst(h, x, y):
         a = rng.random() * 6.2832; r = 0.03 + 0.12 * np.sqrt(rng.random())
         pos[i] = [min(0.95, max(0.05, x + r * np.cos(a))), min(0.95, max(0.05, y + r * np.sin(a)))]
         vel[i] = [0.0007 * np.cos(a), 0.0007 * np.sin(a)]
-        tgt[i] = _p('Cellsize') * (0.8 + 0.6 * rng.random())
+        tgt[i] = _p('Cellsize') * max(1.0, _size()) / np.sqrt(max(0.3, _p('Density'))) * 1.3
         rad[i] = tgt[i] * 0.5
         hue[i] = (h + rng.normal(0.0, 0.02, 3)) % 1.0
         seed[i] = rng.random(); age[i] = 0; alpha[i] = 0.3; glow[i] = 1.0
@@ -608,7 +634,7 @@ def onFrameStart(frame):
     l = op('level1')
     level = 0.0 if wall or not l.numChans else float(min(1.0, max(0.0, l[0].eval())))
     pal = [op('palette')[i].eval() for i in range(5)]
-    maxn = int(min(N, _p('Cellcount')))
+    maxn = int(min(N, _p('Cellcount') * _p('Density')))
     n = int(alive.sum())
     if wall:
         for side, cam in ((0, 'cam1'), (1, 'cam2')):
@@ -635,6 +661,17 @@ def onFrameStart(frame):
         flow = np.stack([np.sin(seed[idx] * 12.9 + t * 0.03 + P[:, 1] * 2.0),
                          np.cos(seed[idx] * 7.3 + t * 0.025 + P[:, 0] * 2.0)], 1)
         V = V * (1.0 - 0.015 * speed) + flow * 0.000006 * (0.3 + _p('Swirl')) * speed
+        ds, dt = CFG['drift_scale'], t * CFG['drift_speed']     # one shared current: neighbours move together
+        cur = np.stack([np.sin(P[:, 1] * ds + dt) + 0.6 * np.sin(P[:, 0] * ds * 0.7 - dt * 1.3 + 1.7),
+                        np.cos(P[:, 0] * ds - dt * 0.8) + 0.6 * np.cos(P[:, 1] * ds * 0.6 + dt * 1.1 + 4.2)], 1)
+        V += cur * 0.000008 * _p('Drift') * speed
+        if speed > 0 and len(idx) > 1:                          # soft repulsion before contact
+            d = P[:, None, :] - P[None, :, :]
+            dist = np.linalg.norm(d, axis=2) + 1e-6
+            reach = (R[:, None] + R[None, :]) * GAP * CFG['repel_range']
+            push = np.clip(1.0 - dist / reach, 0, None)
+            np.fill_diagonal(push, 0)
+            V += (d / dist[..., None] * push[..., None]).sum(1) * CFG['repel_force'] * speed
         if wall:
             V[:, 1] += 0.000004 * (0.2 + _p('Gravity')) * speed
         sp = np.linalg.norm(V, axis=1, keepdims=True) + 1e-9
@@ -665,7 +702,7 @@ def onFrameStart(frame):
             hi = 1.0 - R * gap
             V[:, 1] = np.where(P[:, 1] < lo, np.abs(V[:, 1]) * BOUNCE, np.where(P[:, 1] > hi, -np.abs(V[:, 1]) * BOUNCE, V[:, 1]))
             P[:, 1] = np.clip(P[:, 1], lo, np.maximum(lo, hi))
-        R = np.where(touch, R * (1.0 - 0.002 * speed), R + (tgt[idx] - R) * 0.01 * speed)
+        R = np.where(touch, R * (1.0 - 0.002 * speed), R + (tgt[idx] - R) * CFG['grow_rate'] * speed)
         pos[idx] = P; vel[idx] = V; rad[idx] = R
         old = idx[age[idx] > 6.0]            # colour tide: settled cells drift to the nearest current camera hue
         if len(old) and speed > 0:
@@ -850,6 +887,11 @@ addnum(lk, 'float', 'Wallglass', 'Wall: share of the frost', 0.3, 0, 1)
 tn = ca.appendCustomPage('Tune')
 addnum(tn, 'float', 'Bggrain', 'Background grain', CONFIG['bg_grain'], 0, 1)
 addnum(tn, 'float', 'Bgtexture', 'Background texture', CONFIG['bg_texture'], 0, 1)
+addnum(tn, 'float', 'Density', 'Colony density (x Max cells)', CONFIG['density'], 0.5, 4)
+addnum(tn, 'float', 'Sizevar', 'Size variation', CONFIG['size_var'], 0, 1)
+addnum(tn, 'float', 'Breathe', 'Breathing', CONFIG['breathe'], 0, 1)
+addnum(tn, 'float', 'Wobble', 'Edge wobble', CONFIG['wobble'], 0, 1)
+addnum(tn, 'float', 'Drift', 'Colony drift', CONFIG['drift'], 0, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
@@ -915,8 +957,8 @@ P(data, 'callbacks', cells_cb.name); M(data, 'format', ['rgba32float'])
 cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, data)
 P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed'])
 res(cg, "max(1, int(op('../resolution')[0] / 2))", "max(1, int(op('../resolution')[1] / 2))")
-uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', 96]),
-              ('uB', [C + 'Bggrain', C + 'Bgtexture', 0, 0])])
+uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', CONFIG['slots']]),
+              ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Breathe', C + 'Wobble'])])
 bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + GLASSV)
 ds = place(ca.create(td.resolutionTOP, 'glass_small'), 7, 2); wire(ds, cg)
 res(ds, "max(1, int(op('../resolution')[0] / 8))", "max(1, int(op('../resolution')[1] / 8))")
