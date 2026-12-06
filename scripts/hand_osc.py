@@ -131,9 +131,13 @@ class Scope:
         self.prev_g = NONE
         self.last_hand = 0.0
 
+    def view_zoom(self, z):
+        """Magnification the .tox files actually show for /zoom z (build_v6 CONFIG zoom_gain)."""
+        return min(8.0, 1.0 + (z - 1.0) * self.a.viewgain)
+
     def clamp(self):
         self.zoom = min(self.a.maxzoom, max(1.0, self.zoom))
-        half = 0.5 / self.zoom                               # keep the view inside the surface
+        half = 0.5 / self.view_zoom(self.zoom)               # keep the view inside the surface
         self.vx = min(1 - half, max(half, self.vx))
         self.vy = min(1 - half, max(half, self.vy))
 
@@ -151,16 +155,16 @@ class Scope:
         if hand is not None:
             self.last_hand = t
             if self.prev is not None and gesture == PALM_G:           # drag the slide
-                self.vx -= (hand[0] - self.prev[0]) * a.pangain / self.zoom
-                self.vy -= (hand[1] - self.prev[1]) * a.pangain / self.zoom
+                self.vx -= (hand[0] - self.prev[0]) * a.pangain / self.view_zoom(self.zoom)
+                self.vy -= (hand[1] - self.prev[1]) * a.pangain / self.view_zoom(self.zoom)
             if a.zoommode == 'depth':
                 if size is not None and gesture != FIST:              # closer = zoom in (held while magnet is on)
                     self.zoom = self.depth_zoom(size)
             elif self.prev is not None and gesture == PINCH:          # up = zoom in
                 self.zoom *= math.exp((hand[1] - self.prev[1]) * a.zoomgain)
             if gesture == FIST:
-                self.mx = self.ox + (hand[0] - 0.5) / self.oz
-                self.my = self.oy + (hand[1] - 0.5) / self.oz
+                self.mx = self.ox + (hand[0] - 0.5) / self.view_zoom(self.oz)
+                self.my = self.oy + (hand[1] - 0.5) / self.view_zoom(self.oz)
             self.prev = hand
         else:
             self.prev = None
@@ -239,6 +243,8 @@ def main():
     ap.add_argument('--maxzoom', type=float, default=6.0)
     ap.add_argument('--pangain', type=float, default=1.6, help='how far the slide moves per hand movement')
     ap.add_argument('--zoomgain', type=float, default=3.0, help='zoom speed while pinching')
+    ap.add_argument('--viewgain', type=float, default=2.5,
+                    help='must match zoom_gain in build_v6.py CONFIG (the .tox files amplify /zoom by this)')
     ap.add_argument('--ease', type=float, default=4.0, help='output easing (higher = snappier)')
     ap.add_argument('--idle', type=float, default=10.0, help='seconds without a hand before autopilot')
     ap.add_argument('--zoommode', choices=('depth', 'pinch'), default='depth', help='depth: hand closer = zoom in; pinch: pinch + up/down')

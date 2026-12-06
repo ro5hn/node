@@ -309,7 +309,7 @@ CONFIG = {
     # wall
     'eyepiece_on': 0,         # 1 = round eyepiece when zoomed; 0 = the zoomed view fills the whole wall
     'wall_sim_scale': 1.5,    # wall fluid resolution vs Simres (sharper ink on the big screen)
-    'zoom_gain': 2.5,         # Tune: hand zoom is amplified this much on the wall view (and the pool ring)
+    'zoom_gain': 2.5,         # Tune: hand zoom is amplified this much on the wall view and pool ring; keep hand_osc.py --viewgain equal
 }
 MODES = tuple(CONFIG['bg'])
 NM = len(MODES)
