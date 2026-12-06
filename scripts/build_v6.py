@@ -247,12 +247,20 @@ CONFIG = {
     'dye_decay': 0.006,   # share of the dye lost per frame
     'dye_flow': 1.0,      # Tune page: how fast the dye swirls
     'dye_res': 384,       # sim height in pixels
+    # magnet: one invisible attractor that wanders, and snaps to a newborn cell for a few seconds
+    'magnet': {'ink': 0.0, 'section': 0.0, 'fluoro': 0.0, 'pebble': 0.0, 'watercolor': 0.0},   # strength per mode
+    'magnet_amount': 1.0,     # Tune page: master strength
+    'magnet_radius': 0.32,    # Tune page: reach, in screen heights
+    'magnet_pull': 0.00005,   # acceleration toward the magnet at full strength
+    'magnet_stretch': 0.45,   # how far a cell elongates toward the magnet (share of its radius)
+    'magnet_wander': 0.05,    # wander speed
+    'magnet_snap_secs': 4.0,  # how long it sits on a newborn cell
 }
 MODES = tuple(CONFIG['bg'])
 NM = len(MODES)
 def _farr(name, vals):
     return 'const float %s[%d] = float[%d](%s);\n' % (name, len(vals), len(vals), ', '.join('%.4f' % v for v in vals))
-BG_GLSL = ('const vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (CONFIG['breathe_period'] + (CONFIG['wobble_speed'],))) + 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n' + _farr('DYE', [CONFIG['dye'][m] for m in MODES])
+BG_GLSL = ('const float MAGSTRETCH = %.3f;\n' % CONFIG['magnet_stretch']) + ('const vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (CONFIG['breathe_period'] + (CONFIG['wobble_speed'],))) + 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n' + _farr('DYE', [CONFIG['dye'][m] for m in MODES])
 
 DYE_GLSL = r'''// Fluid dye: in0 = last frame's dye (feedback), in1 = cell data. Curl-noise flow advects the dye,
 // cells swirl it and stain it with their colour. rgb = premultiplied colour, a = density.
@@ -293,7 +301,7 @@ void main(){
 '''
 
 CELLS_GLSL = r'''// Cells. in0 = data texture, row 0, 4 texels per cell: (x, y, radius, alpha) (hue1, hue2, hue3, seed)
-// (reserved) (reserved); row 1 = globals. in1 = fluid dye.
+// (magnet dir x, y, magnet hold, -) (reserved); row 1 = globals: texel 0 = magnet (x, y, strength). in1 = fluid dye.
 uniform vec4 uC;   // dye amount
 uniform vec4 uA;   // model (0-4), aspect, time, cell slots
 uniform vec4 uB;   // background grain, background texture, breathe, wobble
@@ -406,11 +414,16 @@ void main(){
         if (a.w <= 0.001 || a.z <= 0.0) continue;
         float aw = min(a.w, 1.0), gw = max(a.w - 1.0, 0.0);   // alpha above 1 = burst glow
         vec2 dv = q - a.xy;
-        if (dot(dv, dv) > a.z * a.z * 2.6) continue;
+        if (dot(dv, dv) > a.z * a.z * 5.0) continue;
         vec4 h = texelFetch(sTD2DInputs[0], ivec2(4 * i + 1, 0), 0);
         float br = sin(uA.z * 6.2832 / mix(BREATHE.x, BREATHE.y, fract(h.w * 37.7)) + h.w * 91.0);   // own period and phase
         aw *= 1.0 - 0.10 * uB.z * (0.5 - 0.5 * br);
         vec2 p = dv / (a.z * (1.0 + 0.07 * uB.z * br));
+        vec4 g = texelFetch(sTD2DInputs[0], ivec2(4 * i + 2, 0), 0);
+        if (g.z > 0.002) {   // stretch toward the magnet: teardrop, longer on the near side
+            float al2 = dot(p, g.xy);
+            p -= g.xy * al2 * (1.0 - 1.0 / (1.0 + MAGSTRETCH * g.z * (al2 > 0.0 ? 1.6 : 0.5)));
+        }
         if (m == 3) p = vec2(p.x * 0.65, p.y * 1.1);
         float ang = atan(p.y, p.x);
         vec2 cd = vec2(cos(ang), sin(ang));
@@ -629,6 +642,9 @@ hue = np.zeros((N, 3), 'f4'); seed = np.zeros(N, 'f4'); age = np.zeros(N, 'f4');
 alive = np.zeros(N, bool); dying = np.zeros(N, bool)
 TEX = np.zeros((2, 4 * N, 4), 'f4')   # row 0: 4 texels per cell; row 1: globals (attractor, bubbles)
 STAT = {'count': 0, 'cover': 0.0}
+mag = np.zeros(N, 'f4')                 # how strongly the magnet holds each cell (0-1, eased)
+mdir = np.zeros((N, 2), 'f4')           # unit vector from the cell toward the magnet
+MAG = {'pos': np.array([0.5, 0.5], 'f4'), 'snap': -1, 'until': -1e9, 'k': 0.0}
 W_POOL = np.array([0.34, 0.24, 0.18, 0.13, 0.11])
 
 def _p(n):
@@ -667,8 +683,9 @@ def _spawn(wall, asp, side, pal, level):
     else:
         k = rng.choice(5, 3, replace=False, p=W_POOL)
     hue[i] = [pal[k[0]], pal[k[1]], pal[k[2]]]
-    seed[i] = rng.random(); age[i] = 0; alpha[i] = 0; glow[i] = 0
+    seed[i] = rng.random(); age[i] = 0; alpha[i] = 0; glow[i] = 0; mag[i] = 0
     alive[i] = True; dying[i] = False
+    MAG['snap'] = int(i); MAG['until'] = absTime.seconds + CFG['magnet_snap_secs']
 
 def burst(h, x, y):
     # a cluster of new cells in the camera's new colour, blooming outward from (x, y)
@@ -732,6 +749,24 @@ def onFrameStart(frame):
             V += (d / dist[..., None] * push[..., None]).sum(1) * CFG['repel_force'] * speed
         if wall:
             V[:, 1] += 0.000004 * (0.2 + _p('Gravity')) * speed
+        mk = CFG['magnet'].get(parent().par.Model.eval(), 0.0) * _p('Magnet')
+        MAG['k'] = mk
+        if mk > 0:
+            if t < MAG['until'] and alive[MAG['snap']]:
+                goal = pos[MAG['snap']]
+            else:
+                w = t * CFG['magnet_wander']
+                goal = np.array([asp * (0.5 + 0.36 * np.sin(w * 1.0 + 1.3) + 0.08 * np.sin(w * 3.1)),
+                                 0.5 + 0.36 * np.sin(w * 1.37) + 0.08 * np.cos(w * 2.3)], 'f4')
+            MAG['pos'] += (goal - MAG['pos']) * min(1.0, 0.03 * max(speed, 0.2))
+            dm = MAG['pos'][None, :] - P
+            dl = np.linalg.norm(dm, axis=1) + 1e-6
+            near = np.clip(1.0 - dl / max(0.02, _p('Magnetradius')), 0, 1) ** 1.5 * min(1.0, mk)
+            V += dm / dl[:, None] * (near * np.minimum(1.0, dl / (R + 1e-6)))[:, None] * CFG['magnet_pull'] * mk * speed
+            mag[idx] += (near - mag[idx]) * 0.05
+            mdir[idx] = dm / dl[:, None]
+        else:
+            mag[idx] *= 0.95
         sp = np.linalg.norm(V, axis=1, keepdims=True) + 1e-9
         V *= np.minimum(1.0, 0.001 / sp)
         P += V * speed
@@ -775,6 +810,8 @@ def onFrameStart(frame):
     a = np.where(alive, np.clip(alpha, 0, 1), 0)
     TEX[0, 0::4, 0] = pos[:, 0]; TEX[0, 0::4, 1] = pos[:, 1]; TEX[0, 0::4, 2] = rad; TEX[0, 0::4, 3] = a + np.where(a > 0, glow, 0)
     TEX[0, 1::4, 0:3] = hue; TEX[0, 1::4, 3] = seed
+    TEX[0, 2::4, 0:2] = mdir; TEX[0, 2::4, 2] = mag
+    TEX[1, 0, 0:2] = MAG['pos']; TEX[1, 0, 2] = MAG['k']
     STAT['count'] = int(alive.sum())
     STAT['cover'] = float((np.pi * rad ** 2 * a).sum() / asp)
     op('cells').cook(force=True)
@@ -952,6 +989,8 @@ addnum(tn, 'float', 'Wobble', 'Edge wobble', CONFIG['wobble'], 0, 1)
 addnum(tn, 'float', 'Drift', 'Colony drift', CONFIG['drift'], 0, 1)
 addnum(tn, 'float', 'Dye', 'Fluid dye amount', CONFIG['dye_amount'], 0, 1)
 addnum(tn, 'float', 'Dyeflow', 'Fluid dye flow', CONFIG['dye_flow'], 0, 3)
+addnum(tn, 'float', 'Magnet', 'Magnet strength', CONFIG['magnet_amount'], 0, 2)
+addnum(tn, 'float', 'Magnetradius', 'Magnet radius', CONFIG['magnet_radius'], 0.05, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
