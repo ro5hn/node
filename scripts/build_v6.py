@@ -216,10 +216,23 @@ def onValueChange(channel, sampleIndex, val, prev):
     return
 '''
 
+# ---------------------------------------------------------------- CONFIG: every look/motion tunable lives here
+# (values marked "Tune page" are also live parameters on each .tox)
+CONFIG = {
+    # background base colour per style mode (dark agar by default, watercolor keeps warm paper)
+    'bg': {'ink': (0.030, 0.040, 0.070), 'section': (0.055, 0.030, 0.060), 'fluoro': (0.006, 0.008, 0.018),
+           'pebble': (0.085, 0.095, 0.110), 'watercolor': (0.950, 0.920, 0.850)},
+    'bg_grain': 0.6,      # Tune page: fine grain in the empty space
+    'bg_texture': 0.7,    # Tune page: agar mottling / veins / paper fibres
+}
+MODES = ('ink', 'section', 'fluoro', 'pebble', 'watercolor')
+BG_GLSL = 'const vec3 BG[5] = vec3[5](' + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
+
 CELLS_GLSL = r'''// Cells. Data texture in1: texel 2i = (x, y, radius, alpha), 2i+1 = (hue1, hue2, hue3, seed)
 uniform vec4 uA;   // model (0-4), aspect, time, cell slots
+uniform vec4 uB;   // background grain, background texture
 out vec4 fragColor;
-''' + HELPERS + PAL_GLSL + r'''
+''' + HELPERS + PAL_GLSL + BG_GLSL + r'''
 vec2 vor(vec2 p){
     vec2 i = floor(p), f = fract(p);
     float f1 = 8.0, f2 = 8.0;
@@ -234,24 +247,29 @@ vec2 vor(vec2 p){
 vec3 hc(float h, float s, float v){ return hsv2rgb(vec3(fract(h), s, v)); }
 
 vec3 background(int m, vec2 q){
-    if (m == 0) {   // ink: cream paper with contour line-work
+    // dark agar by default (watercolor: warm paper); base colours come from CONFIG['bg']
+    vec3 base = BG[m];
+    bool paper = dot(base, vec3(0.333)) > 0.5;
+    float tex = uB.y;
+    float mot = 0.6 * vnoise(q * 2.3 + float(m) * 7.0) + 0.3 * vnoise(q * 6.1 + 3.0) + 0.1 * vnoise(q * 17.0);
+    vec3 c = base * (1.0 + (paper ? 0.08 : 0.9) * tex * (mot - 0.5));
+    c += (paper ? -0.05 : 0.035) * tex * smoothstep(0.80, 1.0, vnoise(q * 70.0));          // specks / colonies of dust
+    if (m == 0) {          // ink: faint pale contour lines
         float f = vnoise(q * 3.0) + 0.5 * vnoise(q * 7.0);
-        float g = abs(fract(f * 22.0) - 0.5);
-        return mix(vec3(0.93, 0.90, 0.82), vec3(0.15, 0.13, 0.12), 0.55 * smoothstep(0.09, 0.03, g));
-    }
-    if (m == 1) {   // section: grey slide with a dark vein network
+        c = mix(c, vec3(0.55, 0.62, 0.75), 0.16 * tex * smoothstep(0.09, 0.03, abs(fract(f * 22.0) - 0.5)));
+    } else if (m == 1) {   // section: tissue vein network
         vec2 v = vor(q * 4.0);
-        vec3 c = mix(vec3(0.86, 0.87, 0.89), vec3(0.70, 0.75, 0.84), smoothstep(0.2, 0.6, v.x) * 0.5);
-        return mix(c, vec3(0.08), smoothstep(0.05, 0.0, v.y - v.x));
+        c = mix(c, base * 2.6 + 0.03, tex * 0.8 * smoothstep(0.06, 0.0, v.y - v.x));
+    } else if (m == 4) {   // watercolor: paper fibres
+        c -= 0.035 * tex * vnoise(vec2(q.x * 220.0, q.y * 30.0)) + 0.02 * tex * vnoise(q * 60.0);
     }
-    if (m == 2) return vec3(0.01, 0.01, 0.02);
-    if (m == 3) return vec3(0.95, 0.92, 0.85);
-    return vec3(0.98, 0.97, 0.95) - 0.03 * vnoise(q * 60.0);
+    if (uA.y < 1.5) c *= 1.0 - (paper ? 0.10 : 0.45) * smoothstep(0.34, 0.74, length(vUV.st - 0.5));   // dish falloff (pools)
+    return c + (hash12(gl_FragCoord.xy) - 0.5) * uB.x * (paper ? 0.05 : 0.035);
 }
 
 // p = local position / radius, d = wobbled distance (1 = membrane), aa = antialias width
 vec4 cell(int m, vec2 p, float d, float ang, vec3 H, float sd, float aa){
-    vec3 ink = vec3(0.08, 0.07, 0.07);
+    vec3 ink = m == 0 ? vec3(0.90, 0.88, 0.80) : vec3(0.08, 0.07, 0.07);   // ink mode draws pale lines on dark
     float inside = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, d);
     if (m == 0) {   // ink: dotted body, hatched ring, dark speckled core, ink outlines
         vec2 vp = vor(p * 9.0 + sd * 10.0);
@@ -349,7 +367,7 @@ void main(){
     float asp = uS.x;
     vec2 q = vec2(uv.x * asp, uv.y);
     float g = uG.x;
-    bool dark = uG.w > 1.5 && uG.w < 2.5;
+    bool dark = uG.w < 3.5;   // every mode except watercolor sits on a dark base
     vec2 px = 1.0 / uTD2DInfos[1].res.zw;
     vec2 n = vec2(vnoise(q * 2.5 + 3.1), vnoise(q * 2.5 + 7.7)) - 0.5;
     n += 0.35 * (vec2(vnoise(q * 11.0), vnoise(q * 11.0 + 5.0)) - 0.5);
@@ -829,6 +847,9 @@ addmenu(lk, 'Model', 'Model', MODELS, ['1 Ink', '2 Section', '3 Fluoro', '4 Pebb
         keep.get('Model') if keep.get('Model') in MODELS else 'ink')
 addnum(lk, 'float', 'Glass', 'Frosted glass', 0.55, 0, 1)
 addnum(lk, 'float', 'Wallglass', 'Wall: share of the frost', 0.3, 0, 1)
+tn = ca.appendCustomPage('Tune')
+addnum(tn, 'float', 'Bggrain', 'Background grain', CONFIG['bg_grain'], 0, 1)
+addnum(tn, 'float', 'Bgtexture', 'Background texture', CONFIG['bg_texture'], 0, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
@@ -894,7 +915,8 @@ P(data, 'callbacks', cells_cb.name); M(data, 'format', ['rgba32float'])
 cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, data)
 P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed'])
 res(cg, "max(1, int(op('../resolution')[0] / 2))", "max(1, int(op('../resolution')[1] / 2))")
-uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', 96])])
+uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', 96]),
+              ('uB', [C + 'Bggrain', C + 'Bgtexture', 0, 0])])
 bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + GLASSV)
 ds = place(ca.create(td.resolutionTOP, 'glass_small'), 7, 2); wire(ds, cg)
 res(ds, "max(1, int(op('../resolution')[0] / 8))", "max(1, int(op('../resolution')[1] / 8))")
