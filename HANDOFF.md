@@ -11,6 +11,8 @@ Context for an engineer or agent taking over. Read `README.md` first for the ove
 - **Concept, "Bio game of NODE".**
   - The pools are petri dishes. Two iPads in front of the pools (mic + camera) feed each pool.
   - A central touchscreen is a "god mode" climate controller.
+  - The hosted `vercel/` kiosk offers species, four visitor faders plus Zoom, and a microscope pad (drag pans, pinch or Zoom looks closer, hold attracts). Long-press the NODE logo for god mode; each .tox polls every 0.5 s.
+  - Each pool reads its own iPad over NDI (`iPad 1` / `iPad 2` by default; set in *NDI source 1 contains*).
   - Patterns grow in the pools, flow up onto the wall and collide there.
   - A generative drone is driven by each pool's cell density.
   - The full brief is in the team's prompt, summarized in README.
@@ -18,7 +20,7 @@ Context for an engineer or agent taking over. Read `README.md` first for the ove
   - **One .tox** for everything, to keep it simple.
   - **Video must never be stretched or cropped.** Contain-fit it and fill the leftover space with graphics.
   - **A small "proof of input" square in the center of the wall** (camera + audio level per pool).
-  - **For now, the laptop stands in for both iPads.**
+  - **Each pool reads its own iPad over NDI.**
 
 ## 2. How NODE runs submissions (confirmed so far)
 
@@ -55,9 +57,10 @@ Context for an engineer or agent taking over. Read `README.md` first for the ove
   - `auto` means aspect > 1.5 → wall, otherwise pool1.
   - So in auto mode, **pool 2 can never be auto-detected**.
 - **Inputs:** `ndi_in1`/`ndi_in2` (NDI In TOP) → `cam1`/`cam2` (a switch to black when width ≤ 160; NDI's placeholder is 128×128).
-  - Audio goes `ndi_audio1/2` (Audio NDI CHOP) → `rms` → `lag` → `level` (gain = *Audiogain*).
-  - `ndi_pick` (Execute DAT) keeps each NDI In on the source whose name contains *Ndisource1/2* (default `RO5H_CA_CAM`).
-  - *Ndiextraips* holds the sender IP. That's the fallback when mDNS discovery is blocked. It's currently the laptop's `10.50.0.23`, which is DHCP and **may change**.
+  - Each pool keeps the level → lag → gain chain and adds low/high band levels plus a fast RMS path. A 25 s room baseline is subtracted before voice drives drops; tone maps the low/high ratio to palette luminance and cell shape; transients trigger drop bursts and a cell pulse.
+  - Pools send voice, tone and cumulative hit counters to the wall via `audio_out` at 30 Hz; `Audiohost` / `Audioport` default to `127.0.0.1:7003`. The wall uses max voice, voice-weighted tone and counter increments as hits.
+- `ndi_pick` (Execute DAT) keeps each NDI In on the source whose name contains *Ndisource1/2*; pool defaults are `iPad 1` and `iPad 2`.
+- *Ndiextraips* holds sender IPs as a fallback when mDNS discovery is blocked.
 - **OSC:** `osc_in` on port *Oscport* (7001) → `osc_exec` sets the `ca` parameter of the same name (raw values; pulses fire on > 0.5). `reset_exec`: `Reset` → `world_fb.resetpulse`.
 - **Logging:** `logger` (Execute DAT) writes `[bio] resolution/surface/ndi_sources/ndi_in1/ndi_in2/osc` lines through the template's `Log()` whenever a value changes. It checks every 60 frames.
 - **Shaders:** live in text DATs: `init_frag`, `inject_frag`, `step_frag`, `display_frag`, `density_frag`. Uniforms are on each GLSL TOP's Vectors page and are mostly Python expressions on `ca`'s parameters.
@@ -140,12 +143,12 @@ Context for an engineer or agent taking over. Read `README.md` first for the ove
    - Each instance runs its own world, so the pools and the wall won't share state. Keep each instance's sim deterministic, or sync state over the network if shared state matters.
    - **If it's one output:** agree on an atlas layout and render `Surface = atlas`, adjusted to their mapping.
 2. **Get the playback machine's IP** and set `/node_mvp` → *Enginehost*. Confirm OSC reaches the engine: the `[bio] osc` line should show the channel count rising above 0.
-3. Re-check **Ndiextraips** against the laptop's current IP before each export.
+3. Re-check **Ndiextraips** against the iPad sender IPs before each export.
 
 ## 7. Roadmap (from the brief, not built yet)
 
-- **iPads as pool inputs:** an NDI camera app on each iPad sending video + audio. Set *Ndisource1/2* to their stream names. Per-pool audio and video are already wired separately.
-- **Voice pitch → nutrient type/energy:** add pitch detection (e.g. an Audio Analysis CHOP or FFT peak) on each `ndi_audio`, and feed it as a uniform into `inject`.
+- **Pool inputs:** each iPad sends video + audio over NDI. Set *Ndisource1 contains* to the matching stream name; per-pool audio and video are wired separately.
+- **Audio tuning:** tune the low/high thresholds, room subtraction and hit sensitivity against real iPad voices.
 - **Camera dominant color → new species/cell types:** sample the average hue per pool camera and inject it into the dye or a new channel.
 - **Central touchscreen UI** (the real god-mode panel: sliders and fluid drag). Options:
   - A web page served by TD (Web Server DAT + WebSocket) that sends the same parameter names
