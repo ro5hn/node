@@ -178,29 +178,41 @@ def ensure_model(path):
     return path
 
 
+PAGE = b"""<html><head><title>hand control</title><style>
+body{margin:0;background:#111;color:#eee;font:16px -apple-system,Helvetica,sans-serif}
+img{width:100%;display:block}#v{position:fixed;left:12px;bottom:12px;background:#000a;padding:10px 14px;border-radius:8px;font-size:22px}
+</style></head><body><img id="i"><div id="v">connecting...</div><script>
+const i=document.getElementById('i'),v=document.getElementById('v');
+function next(){const n=new Image();n.onload=()=>{i.src=n.src;setTimeout(next,60)};n.onerror=()=>setTimeout(next,500);n.src='/frame.jpg?'+Date.now()}
+next();
+setInterval(()=>fetch('/state').then(r=>r.json()).then(s=>{v.textContent=s.text}).catch(()=>{v.textContent='hand script not running'}),200);
+</script></body></html>"""
+
+
 def serve_preview(port, latest):
-    """Streams the annotated camera view as MJPEG, for when a window is not convenient (e.g. started remotely)."""
+    """Debug view in a browser: the annotated camera frame plus the values being sent (polled, so it never stalls)."""
+    import json
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
-        def do_GET(self):
-            if self.path != '/stream':
-                body = b'<html><body style="margin:0;background:#111"><img src="/stream" style="width:100%"></body></html>'
-                self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers()
-                self.wfile.write(body)
-                return
+        def _send(self, ctype, body):
             self.send_response(200)
-            self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=f')
+            self.send_header('Content-Type', ctype)
+            self.send_header('Cache-Control', 'no-store')
             self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
             try:
-                while True:
-                    jpg = latest.get('jpg')
-                    if jpg:
-                        self.wfile.write(b'--f\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n' % len(jpg) + jpg + b'\r\n')
-                    time.sleep(1 / 20)
+                if self.path.startswith('/frame.jpg'):
+                    self._send('image/jpeg', latest.get('jpg', b''))
+                elif self.path.startswith('/state'):
+                    self._send('application/json', json.dumps({'text': latest.get('text', '')}).encode())
+                else:
+                    self._send('text/html', PAGE)
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
@@ -307,7 +319,9 @@ def main():
             for i, s in enumerate(lines):
                 cv2.putText(frame, s, (12, 28 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
             if a.web:
-                latest['jpg'] = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
+                latest['jpg'] = cv2.imencode('.jpg', cv2.resize(frame, (960, int(960 * h / w))), [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
+                latest['text'] = 'sending %s | %s | zoom %.2f | view %.2f, %.2f | magnet %.2f' % (
+                    'HAND' if hand else 'no hand', NAMES[gesture], scope.oz, scope.ox, scope.oy, scope.mag)
             if a.no_preview:
                 continue
             cv2.imshow('hand -> OSC', frame)
