@@ -175,24 +175,24 @@ vec3 rgb2hsv2(vec3 c){
 
 NDI_PICK = r'''# Keeps ndi_in1 / ndi_in2 on the sources named in Ndisource1 / Ndisource2,
 # and reconnects when a stream drops or freezes (iPad locked, Wi-Fi blip, sender renamed)
-LAST = {}
+LAST, RETRY = {}, {}
 
 def _frozen(k, n):
     s = op('small%d' % k)
     if s is None or not n.par.active.eval() or not n.par.name.eval():
-        return False                          # keep LAST so a reconnect doesn't re-arm the retry
+        LAST.pop(k, None)
+        return False
     try:
         h = hash(s.numpyArray().tobytes())
     except Exception:
         return False
-    prev, cnt, tried = LAST.get(k, (None, 0, False))
-    if h != prev:
-        cnt, tried = 0, False
-    else:
-        cnt += 1
-    hit = cnt >= 10 and not tried             # identical image for about 5 s; one retry per still period
-    LAST[k] = (h, cnt, tried or hit)
-    return hit
+    prev, cnt = LAST.get(k, (None, 0))
+    cnt = cnt + 1 if h == prev else 0
+    LAST[k] = (h, cnt)
+    if cnt >= 10 and absTime.seconds - RETRY.get(k, -1e9) > 60:   # identical image for 5 s; retry at most once a minute
+        RETRY[k] = absTime.seconds
+        return True
+    return False
 
 def _pick(k, n, want):
     want = want.lower()
