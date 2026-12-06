@@ -2,6 +2,7 @@
   "rewrites": [
     { "source": "/vstate", "destination": "/api/k?a=vstate" },
     { "source": "/vset", "destination": "/api/k?a=vset" },
-    { "source": "/vreset", "destination": "/api/k?a=vreset" }
+    { "source": "/vreset", "destination": "/api/k?a=vreset" },
+    { "source": "/greset", "destination": "/api/k?a=greset" }
   ]
 }

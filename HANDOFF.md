@@ -11,6 +11,7 @@ Context for an engineer or agent taking over. Read `README.md` first for the ove
 - **Concept, "Bio game of NODE".**
   - The pools are petri dishes. Two iPads in front of the pools (mic + camera) feed each pool.
   - A central touchscreen is a "god mode" climate controller.
+  - The hosted `vercel/` kiosk offers species, four visitor faders plus Zoom, and a microscope pad (drag pans, pinch or Zoom looks closer, hold attracts). Long-press the NODE logo for god mode; each .tox polls every 0.5 s.
   - Each pool reads its own iPad over NDI (`iPad 1` / `iPad 2` by default; set in *NDI source 1 contains*).
   - Patterns grow in the pools, flow up onto the wall and collide there.
   - A generative drone is driven by each pool's cell density.

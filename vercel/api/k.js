@@ -1,16 +1,61 @@
-// NODE kiosk relay. The visitor page calls vstate/vset/vreset; each pool/wall .tox polls a=poll,
-// applies changes through its own safe mapping, and pool 1 reports the camera palette and mic level back.
-// State lives in Upstash Redis (Vercel "node-db"), so every function instance sees the same values:
-//   hash "k": Model/Energy/Bloom/Frost/Voice, seq, f_<field> (seq of its last write), last, idle
-//   key "tele": {palette, level, seen}
-const DEF = { Energy: 0.6, Bloom: 0.5, Frost: 0.7, Voice: 0.5 };
+// NODE kiosk relay. Visitors and the three .tox instances share state through Upstash Redis.
+// Hash "k": seq, f_<field>, last, idle, and all visitor/god-mode values; key "tele" is pool 1 telemetry.
 const MENU = ['1 Ink', '2 Section', '3 Fluoro', '4 Pebble', '5 Watercolor', '6 Ferro'];
-const FIELDS = ['Model', ...Object.keys(DEF)];
+const VISITOR = {
+  Energy: [0, 1, 0.6, 'f'],
+  Bloom: [0, 1, 0.5, 'f'],
+  Frost: [0, 1, 0.7, 'f'],
+  Voice: [0, 1, 0.5, 'f'],
+  Zoom: [1, 8, 1, 'f'],
+  Viewx: [0, 1, 0.5, 'f'],
+  Viewy: [0, 1, 0.5, 'f'],
+  Magnetx: [0, 1, 0.5, 'f'],
+  Magnety: [0, 1, 0.5, 'f'],
+  Magneton: [0, 1, 0, 't']
+};
+const GOD = {
+  Speed: [0, 1, 1, 'f'],
+  Swirl: [0, 1, 0.5, 'f'],
+  Gravity: [0, 1, 0.5, 'f'],
+  Audiogain: [0, 40, 8, 'f'],
+  Audioseed: [0, 1, 0.6, 'f'],
+  Volume: [0, 1, 0.3, 'f'],
+  Pause: [0, 1, 0, 't'],
+  Showinputs: [0, 1, 0, 't'],
+  Cellsize: [0.02, 0.3, 0.11, 'f'],
+  Cellcount: [1, 96, 40, 'i'],
+  Burst: [0, 24, 16, 'i'],
+  Glass: [0, 1, 0.55, 'f'],
+  Wallglass: [0, 1, 0.3, 'f'],
+  Grain: [0, 1, 0.5, 'f'],
+  Frostscale: [0, 1, 0.35, 'f'],
+  Vorticity: [0, 1, 0.18, 'f'],
+  Ambient: [0, 2, 0.5, 'f'],
+  Dyefade: [0, 0.01, 0.0025, 'f'],
+  Maxdensity: [0.2, 2, 1, 'f'],
+  Gloss: [0, 1, 0.7, 'f'],
+  Detail: [0, 1, 0.6, 'f'],
+  Palsnap: [0, 1, 1, 't'],
+  Magnetforce: [0, 10, 1.2, 'f'],
+  Magnetradius: [0.03, 1, 0.22, 'f'],
+  Bggrain: [0, 1, 0.6, 'f'],
+  Bgtexture: [0, 1, 0.7, 'f']
+};
+const FIELDS = ['Model', ...Object.keys(VISITOR), ...Object.keys(GOD)];
+const IDLE_FIELDS = Object.entries(VISITOR).filter(([n]) => n !== 'Model');
 
 const VSET = `local s = redis.call('HINCRBY', KEYS[1], 'seq', 1)
-redis.call('HSET', KEYS[1], ARGV[1], ARGV[2], 'f_' .. ARGV[1], s, 'last', ARGV[3], 'idle', 0)
+for i = 1, #ARGV - 1, 2 do
+  redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1], 'f_' .. ARGV[i], s)
+end
+redis.call('HSET', KEYS[1], 'last', ARGV[#ARGV], 'idle', 0)
 return s`;
-// one reset per idle period, timed from the last touch on any screen; marks every field it moves back
+const GRESET = `local s = redis.call('HINCRBY', KEYS[1], 'seq', 1)
+for i = 1, #ARGV - 1, 2 do
+  redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1], 'f_' .. ARGV[i], s)
+end
+redis.call('HSET', KEYS[1], 'last', ARGV[#ARGV], 'idle', 0)
+return s`;
 const IDLE = `local h = redis.call('HMGET', KEYS[1], 'idle', 'last')
 if h[1] == '1' or not h[2] or tonumber(ARGV[1]) - tonumber(h[2]) < 60000 then return 0 end
 redis.call('HSET', KEYS[1], 'idle', 1)
@@ -23,7 +68,7 @@ for i = 2, #ARGV, 2 do
   end
 end
 return 1`;
-const IDLE_ARGS = Object.entries(DEF).flat().map(String);
+const IDLE_ARGS = IDLE_FIELDS.flatMap(([name, [, , value]]) => [name, String(value)]);
 
 async function redis(cmds) {
   const r = await fetch(process.env.KV_REST_API_URL + '/pipeline', {
@@ -32,52 +77,85 @@ async function redis(cmds) {
   return (await r.json()).map(x => { if (x.error) throw new Error(x.error); return x.result; });
 }
 
+function clamp(name, value) {
+  const range = name === 'Model' ? [0, MENU.length - 1, 0, 'i'] : VISITOR[name] || GOD[name];
+  if (!range) throw new Error('bad name');
+  const [lo, hi, , kind] = range;
+  const v = Math.min(hi, Math.max(lo, value));
+  return String(kind === 't' ? (v > 0.5 ? 1 : 0) : kind === 'i' ? Math.round(v) : v);
+}
+
 function state(flat) {
   const h = {};
   for (let i = 0; flat && i < flat.length; i += 2) h[flat[i]] = flat[i + 1];
-  const S = { seq: +(h.seq || 0), fseq: {}, Model: +(h.Model || 0) };
-  for (const n of Object.keys(DEF)) S[n] = n in h ? +h[n] : DEF[n];
+  const S = { seq: +(h.seq || 0), fseq: {} };
+  S.Model = +(h.Model || 0);
+  for (const table of [VISITOR, GOD]) {
+    for (const [name, [, , value]] of Object.entries(table)) S[name] = name in h ? +h[name] : value;
+  }
   for (const n of FIELDS) if (h['f_' + n]) S.fseq[n] = +h['f_' + n];
   return S;
 }
 
-// per-instance throttles keep Redis commands to about one per poll
-let lastIdle = 0, lastTele = 0;
-
-module.exports = async (req, res) => {
+function createHandler(redisFn = redis) {
+  // Per-instance throttles keep poll to one Upstash pipeline request.
+  let lastIdle = 0, lastTele = 0;
+  return async (req, res) => {
   const q = new URL(req.url, 'http://x').searchParams;
   const a = q.get('a');
   const now = Date.now();
   res.setHeader('Cache-Control', 'no-store');
   try {
     if (a === 'vset') {
-      const n = q.get('name'), v = parseFloat(q.get('value'));
-      if (!Number.isFinite(v)) return res.status(400).json({ error: 'bad value' });
-      let val;
-      if (n === 'Model') val = Math.min(MENU.length - 1, Math.max(0, Math.round(v)));
-      else if (n in DEF) val = Math.min(1, Math.max(0, v));
-      else return res.status(400).json({ error: 'bad name' });
-      await redis([['EVAL', VSET, '1', 'k', n, String(val), String(now)]]);
+      const changes = [];
+      if (q.has('set')) {
+        const pairs = q.get('set').split(',');
+        if (!pairs.length || pairs.length > 8) return res.status(400).json({ error: 'bad batch' });
+        for (const pair of pairs) {
+          const i = pair.indexOf(':');
+          if (i < 1) return res.status(400).json({ error: 'bad pair' });
+          const name = pair.slice(0, i), value = parseFloat(pair.slice(i + 1));
+          if (!Number.isFinite(value)) return res.status(400).json({ error: 'bad value' });
+          try { changes.push([name, clamp(name, value)]); }
+          catch (_) { return res.status(400).json({ error: 'bad name' }); }
+        }
+      } else {
+        const name = q.get('name'), value = parseFloat(q.get('value'));
+        if (!Number.isFinite(value)) return res.status(400).json({ error: 'bad value' });
+        try { changes.push([name, clamp(name, value)]); }
+        catch (_) { return res.status(400).json({ error: 'bad name' }); }
+      }
+      await redisFn([['EVAL', VSET, '1', 'k', ...changes.flat(), String(now)]]);
+    } else if (a === 'greset') {
+      const args = Object.entries(GOD).flatMap(([name, [, , value]]) => [name, String(value)]);
+      await redisFn([['EVAL', GRESET, '1', 'k', ...args, String(now)]]);
     } else if (a === 'vreset') {
-      await redis([['EVAL', IDLE, '1', 'k', String(now), ...IDLE_ARGS]]);
+      await redisFn([['EVAL', IDLE, '1', 'k', String(now), ...IDLE_ARGS]]);
     } else if (a === 'poll') {
       const cmds = [];
-      if (now - lastIdle > 5000) { lastIdle = now; cmds.push(['EVAL', IDLE, '1', 'k', String(now), ...IDLE_ARGS]); }
+      if (now - lastIdle > 5000) {
+        lastIdle = now;
+        cmds.push(['EVAL', IDLE, '1', 'k', String(now), ...IDLE_ARGS]);
+      }
       const p = q.get('pal'), l = parseFloat(q.get('lvl'));
       if (p && now - lastTele > 1500) {
         lastTele = now;
         cmds.push(['SET', 'tele', JSON.stringify({ palette: p.split(',').slice(0, 5).map(Number), level: Number.isFinite(l) ? l : 0, seen: now })]);
       }
       cmds.push(['HGETALL', 'k']);
-      const out = await redis(cmds);
-      const { seq, fseq, Model, Energy, Bloom, Frost, Voice } = state(out[out.length - 1]);
-      return res.json({ seq, fseq, Model, Energy, Bloom, Frost, Voice });
+      const out = await redisFn(cmds);
+      const S = state(out[out.length - 1]);
+      return res.json(S);
     }
-    const [flat, tele] = await redis([['HGETALL', 'k'], ['GET', 'tele']]);
+    const [flat, tele] = await redisFn([['HGETALL', 'k'], ['GET', 'tele']]);
     const S = state(flat), T = tele ? JSON.parse(tele) : { palette: null, level: 0, seen: 0 };
-    const { Energy, Bloom, Frost, Voice } = S;
-    res.json({ Model: { v: S.Model, menu: MENU }, Energy, Bloom, Frost, Voice, palette: T.palette, level: T.level, linked: now - T.seen < 5000 });
+    const { seq, fseq, Model, ...values } = S;
+    res.json({ seq, fseq, Model: { v: Model, menu: MENU }, ...values, palette: T.palette, level: T.level, linked: now - T.seen < 5000 });
   } catch (e) {
     res.status(502).json({ error: String(e.message || e) });
   }
-};
+  };
+}
+
+module.exports = createHandler();
+module.exports.createHandler = createHandler;

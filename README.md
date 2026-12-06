@@ -128,7 +128,7 @@ Rebuild + export: `exec(open('<abs path>/scripts/build_v5.py').read())`, then `e
 - `scripts/build_v6.py` replaces the v5 labyrinth with single cells. Same roles, sizes, NDI and OSC ports as v5.
 - Colours: the camera's top 5 hues. Volume sets spawn rate and cell size.
 - *Look → Model* picks one of 5 looks: ink, section, fluoro, pebble, watercolor. *Glass* and *Grain* control the frosted-glass pass (refraction, blur, haze, grain).
-- `scripts/build_kiosk.py` (run on the laptop rig) serves the god-mode page at `http://<laptop IP>:9090/` for any touchscreen or iPad browser. The page sets `/node_mvp/controls`, which `osc_out` / `osc_out2` / `osc_out3` send to pool 1 (7001), pool 2 (7002) and the wall (7003) at *Enginehost*. No auth, like OSC: LAN only.
+- `vercel/` hosts the visitor kiosk with a species picker, four visitor faders plus Zoom, and a microscope pad (drag to pan, pinch or Zoom to look closer, hold to attract). Long-press the NODE logo for god mode; each .tox polls every 0.5 s.
 - Each pool reads its own iPad over NDI (`iPad 1` / `iPad 2` by default; set in *NDI source 1 contains*).
 
 ## Known gaps / next steps

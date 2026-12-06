@@ -113,6 +113,36 @@ def add_controls(comp):
     addnum(i, 'float', 'Volume', 'Drone volume', 0.3, 0, 1)
 
 
+# Kiosk god-mode fields: name -> (minimum, maximum, file default, kind).
+GOD = {
+    'Speed': (0, 1, 1.0, 'f'),
+    'Swirl': (0, 1, 0.5, 'f'),
+    'Gravity': (0, 1, 0.5, 'f'),
+    'Audiogain': (0, 40, 8.0, 'f'),
+    'Audioseed': (0, 1, 0.6, 'f'),
+    'Volume': (0, 1, 0.3, 'f'),
+    'Pause': (0, 1, 0, 't'),
+    'Showinputs': (0, 1, 0, 't'),
+    'Cellsize': (0.02, 0.3, 0.11, 'f'),
+    'Cellcount': (1, 96, 40, 'i'),
+    'Burst': (0, 24, 16, 'i'),
+    'Glass': (0, 1, 0.55, 'f'),
+    'Wallglass': (0, 1, 0.3, 'f'),
+    'Grain': (0, 1, 0.5, 'f'),
+    'Frostscale': (0, 1, 0.35, 'f'),
+    'Vorticity': (0, 1, 0.18, 'f'),
+    'Ambient': (0, 2, 0.5, 'f'),
+    'Dyefade': (0, 0.01, 0.0025, 'f'),
+    'Maxdensity': (0.2, 2, 1.0, 'f'),
+    'Gloss': (0, 1, 0.7, 'f'),
+    'Detail': (0, 1, 0.6, 'f'),
+    'Palsnap': (0, 1, 1, 't'),
+    'Magnetforce': (0, 10, 1.2, 'f'),
+    'Magnetradius': (0.03, 1, 0.22, 'f'),
+    'Bggrain': (0, 1, 0.6, 'f'),
+    'Bgtexture': (0, 1, 0.7, 'f'),
+}
+
 HELPERS = r'''
 float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 vec2 hash22(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
@@ -302,11 +332,14 @@ CONFIG = {
     'magnet_pull': 0.00008, 'magnet_stretch': 0.45,  # attractor pull and cell stretch
     'spike_count': 14, 'spike_len': 0.55, 'spike_sharp': 5.0,   # Ferro cells grow spikes toward the magnet
     # wall
+    'ring_width': 0.004,      # pool microscope view-window outline
     'wall_sim_scale': 1.5,    # wall fluid resolution vs Simres (sharper ink on the big screen)
+    'scope_ease': 4.0,        # Tune: response rate for kiosk microscope controls
 }
 MODES = tuple(CONFIG['bg'])
 NM = len(MODES)
 BG_GLSL = 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
+BG_GLSL += 'const float RING_WIDTH = %.4f;\n' % CONFIG['ring_width']
 BG_GLSL += 'const float CALPHA = %.3f;\nconst float MAGSTRETCH = %.3f;\nconst vec3 SPIKE = vec3(%.1f, %.3f, %.2f);\nconst vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (
     CONFIG['cell_alpha'], CONFIG['magnet_stretch'], CONFIG['spike_count'], CONFIG['spike_len'], CONFIG['spike_sharp'],
     CONFIG['breathe_period'][0], CONFIG['breathe_period'][1], CONFIG['wobble_speed'])
@@ -476,6 +509,7 @@ SPEC_GLSL = r"""// The specimen: in0 = dye, in1 = data. Liquid shading: dye dens
 // wet highlights and a darker meniscus; thin ink is translucent.
 uniform vec4 uA;   // model, aspect, time
 uniform vec4 uB;   // background grain, background texture, gloss, detail
+uniform vec4 uW;   // zoom, view x, view y, wall
 uniform vec4 uC;   // breathe, wobble, spikes, cell slots
 out vec4 fragColor;
 """ + HELPERS + PAL_GLSL + BG_GLSL + BGFN + r"""
@@ -543,16 +577,19 @@ vec4 cell(int m, vec2 p, float d, float ang, vec3 H, float sd, float aa){
 void main(){
     int m = int(uA.x + 0.5);
     vec2 scr = vUV.st;
-    vec2 uv = scr;
+    float zoom = clamp(uW.x, 1.0, 8.0);
+    vec2 vc = clamp(uW.yz, vec2(0.5 / zoom), vec2(1.0 - 0.5 / zoom));   // view window stays on the slide
+    vec2 uv = uW.w > 0.5 ? vc + (scr - 0.5) / zoom : scr;
     vec2 q = vec2(uv.x * uA.y, uv.y);
     vec2 px = 1.0 / uTD2DInfos[0].res.zw;
-    vec2 wuv = uv + (vec2(vnoise(q * 110.0 + uA.z * 0.05), vnoise(q * 110.0 + 31.0 - uA.z * 0.04)) - 0.5) * px * 1.2 * uB.w;
+    float nf = uW.w > 0.5 ? zoom : 1.0;      // detail noise stays fine on screen when zoomed in
+    vec2 wuv = uv + (vec2(vnoise(q * 110.0 * nf + uA.z * 0.05), vnoise(q * 110.0 * nf + 31.0 - uA.z * 0.04)) - 0.5) * px * 1.2 * uB.w;
     vec4 d = texture(sTD2DInputs[0], wuv);
     float a = clamp(d.a, 0.0, 1.0);
     vec3 ink = d.rgb / max(d.a, 1e-3);
     float hx = texture(sTD2DInputs[0], wuv + vec2(px.x, 0.0)).a - texture(sTD2DInputs[0], wuv - vec2(px.x, 0.0)).a;
     float hy = texture(sTD2DInputs[0], wuv + vec2(0.0, px.y)).a - texture(sTD2DInputs[0], wuv - vec2(0.0, px.y)).a;
-    float fine = (vnoise(q * 260.0) - 0.5) * 0.02 * uB.w * a;
+    float fine = (vnoise(q * 260.0 * nf) - 0.5) * 0.02 * uB.w * a;
     vec3 n = normalize(vec3(-(hx + fine) * 5.0, -(hy - fine) * 5.0, 1.0));
     vec3 H = normalize(normalize(vec3(-0.45, 0.55, 0.7)) + vec3(0.0, 0.0, 1.0));
     float cov = smoothstep(0.06, 0.55, a);
@@ -568,8 +605,8 @@ void main(){
         if (m == 2) col += ink * a * 0.5;                                       // fluoro glows
         col += vec3(1.0) * spec * uB.z + vec3(0.6, 0.75, 1.0) * 0.06 * uB.z * cov * smoothstep(0.2, 0.9, 1.0 - uv.y + 0.4 * uv.x);
     }
-    // living cells in the fluid, drawn in slide coordinates
-    float spx = 1.0 / uTDOutputInfo.res.w;
+    // living cells in the fluid, drawn in slide coordinates so they stay crisp when the wall zooms in
+    float spx = 1.0 / (uTDOutputInfo.res.w * nf);
     int ncell = int(uC.w);
     for (int i = 0; i < ncell; i++) {
         vec4 a = texelFetch(sTD2DInputs[1], ivec2(4 * i, 1), 0);
@@ -605,6 +642,12 @@ void main(){
         if (m == 4) col = mix(col, col * c.rgb, al);
         else if (m == 2) col = col * (1.0 - al * 0.5) + c.rgb * al;
         else col = mix(col, c.rgb, al);
+    }
+    if (uW.w < 0.5 && zoom > 1.05) {
+        vec2 dd = abs(scr - vc) - vec2(0.5 / zoom);
+        float sd = length(max(dd, 0.0)) + min(max(dd.x, dd.y), 0.0);
+        float ring = smoothstep(RING_WIDTH, RING_WIDTH * 0.3, abs(sd)) + 0.35 * exp(-abs(sd) * 70.0);
+        col += vec3(0.75, 0.95, 1.0) * ring * smoothstep(1.05, 1.3, zoom) * (0.85 + 0.15 * sin(uA.z * 2.0));
     }
     fragColor = TDOutputSwizzle(vec4(clamp(col, 0.0, 1.0), 1.0));
 }
@@ -1021,11 +1064,17 @@ def onFrameStart(frame):
             TEX[0, b + 2 * i] = (d['x'] + np.cos(a) * rr, d['y'] + np.sin(a) * rr, d['r'] * 0.5, st * 0.85)
             TEX[0, b + 2 * i + 1] = (*d['col'][i], 0.0)
     now = absTime.seconds
-    strength = CFG['magnet'].get(_p('Model'), 0.0)
+    on = float(_p('Magneton'))
     MAG['r'] = float(_p('Magnetradius'))
-    MAG['k'] = strength * float(_p('Magnetforce')) if speed > 0 else 0.0
+    if on > 0.05:
+        MAG['x'] = float(_p('Magnetx')) * asp
+        MAG['y'] = float(_p('Magnety'))
+        MAG['k'] = on * float(_p('Magnetforce')) if speed > 0 else 0.0
+    else:
+        strength = CFG['magnet'].get(_p('Model'), 0.0)
+        MAG['k'] = strength * float(_p('Magnetforce')) if speed > 0 else 0.0
     TEX[0, 1] = 0
-    if MAG['k'] > 0:
+    if on <= 0.05 and MAG['k'] > 0:
         if now < MAG['until'] and 0 <= MAG['snap'] < NC and calive[MAG['snap']]:
             goal = cpos[MAG['snap']]
         else:
@@ -1126,13 +1175,22 @@ if old is not None:
             keep[n] = getattr(old.par, n).eval()
     old.destroy()
 
-# Vercel kiosk: every pool/wall polls the hosted panel itself and maps the visitor faders onto safe ranges
+# Vercel kiosk: each .tox polls the visitor panel and applies visitor and god-mode state
 CLOUD_URL = 'https://node-kiosk.vercel.app'
-CLOUD_EXEC = r'''import time
+CLOUD_EXEC = 'SCOPE_EASE = %.3f\n' % CONFIG['scope_ease'] + r'''import time
 def onFrameStart(frame):
     m = parent()
+    targets = m.fetch('scope_t', {}) or {}
+    alpha = min(1.0, absTime.stepSeconds * SCOPE_EASE)
+    for name, target in targets.items():
+        p = getattr(m.par, name, None)
+        if p is None:
+            continue
+        value = float(p.eval())
+        delta = float(target) - value
+        p.val = float(target) if abs(delta) < 1e-4 else value + delta * alpha
     url = m.par.Cloudurl.eval().strip().rstrip('/')
-    wait = 5 if m.fetch('cloud_busy', False) else 2.0
+    wait = 5 if m.fetch('cloud_busy', False) else 0.5
     if not url or time.time() - m.fetch('cloud_sent', 0) < wait:
         return
     if url != m.fetch('cloud_url', None):  # new panel: take its whole state on first contact
@@ -1150,11 +1208,12 @@ def onFrameStart(frame):
     op('cloud_web').request(url + '/api/k?a=poll' + q, 'GET')
     return
 '''
-CLOUD_CB = r'''import json
+CLOUD_CB = 'GOD = %r\n' % GOD + r'''import json
 VIS = {'Energy': [('Speed', 0.3, 1.0), ('Swirl', 0.2, 0.8), ('Gravity', 0.3, 0.8)],
        'Bloom': [('Cellsize', 0.07, 0.16), ('Cellcount', 24, 56)],
        'Frost': [('Glass', 0.15, 0.75), ('Grain', 0.3, 0.7)],
        'Voice': [('Audioseed', 0.3, 1.0), ('Audiogain', 4.0, 16.0)]}
+SCOPE = ('Zoom', 'Viewx', 'Viewy', 'Magnetx', 'Magnety', 'Magneton')
 
 def apply(name, value):
     c = parent()
@@ -1167,6 +1226,15 @@ def apply(name, value):
         p = getattr(c.par, par)
         v = lo + (hi - lo) * t
         p.val = int(round(v)) if p.style == 'Int' else v
+    if name in SCOPE:
+        targets = c.fetch('scope_t', {}) or {}
+        targets[name] = min(max(float(value), 1.0), 8.0) if name == 'Zoom' else min(max(float(value), 0.0), 1.0)
+        c.store('scope_t', targets)
+    if name in GOD:
+        lo, hi, default, kind = GOD[name]
+        v = min(max(float(value), lo), hi)
+        p = getattr(c.par, name)
+        p.val = int(v > 0.5) if kind == 't' else int(round(v)) if kind == 'i' else v
 
 def onResponse(webClientDAT, statusCode, headerDict, data, id):
     m = parent()
@@ -1182,8 +1250,11 @@ def onResponse(webClientDAT, statusCode, headerDict, data, id):
     m.store('cloud_init', True)
     # first contact: take the whole panel state; afterwards only fields written since the last poll
     fseq = j.get('fseq') or {}
-    for n in ['Model'] + list(VIS):
+    for n in ['Model'] + list(VIS) + list(SCOPE):
         if n in j and (first or fseq.get(n, 0) > prev):
+            apply(n, j[n])
+    for n in GOD:
+        if n in j and fseq.get(n, 0) and (first or fseq.get(n, 0) > prev):
             apply(n, j[n])
     return
 def onConnect(webClientDAT, id):
@@ -1223,6 +1294,13 @@ addnum(tn, 'int', 'Palsnap', 'Snap ink to curated palette (0/1)', CONFIG['pal_sn
 addnum(tn, 'float', 'Frostscale', 'Frost scale', CONFIG['frost_scale'], 0, 1)
 addnum(tn, 'float', 'Magnetforce', 'Magnet force', CONFIG['magnet_force'], 0, 10)
 addnum(tn, 'float', 'Magnetradius', 'Magnet radius', CONFIG['magnet_radius'], 0.03, 1)
+sc = ca.appendCustomPage('Scope')
+addnum(sc, 'float', 'Zoom', 'Zoom', 1.0, 1, 8)
+addnum(sc, 'float', 'Viewx', 'View X', 0.5, 0, 1)
+addnum(sc, 'float', 'Viewy', 'View Y', 0.5, 0, 1)
+addnum(sc, 'float', 'Magnetx', 'Magnet X', 0.5, 0, 1)
+addnum(sc, 'float', 'Magnety', 'Magnet Y', 0.5, 0, 1)
+addnum(sc, 'float', 'Magneton', 'Magnet on', 0.0, 0, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
 addnum(lk, 'int', 'Cellcount', 'Ink drop rate (40 = normal)', 40, 1, 96)
 addnum(lk, 'float', 'Cellsize', 'Ink drop size', 0.11, 0.02, 0.3)
@@ -1323,6 +1401,7 @@ P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed']); M(cg, 'inpu
 res(cg, "op('../resolution')[0]", "op('../resolution')[1]")   # full resolution: crisp on the big screen
 uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, "op('cells_exec').module.CLK[0] + 0 * absTime.frame", 0]),
               ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Gloss', C + 'Detail']),
+              ('uW', [C + 'Zoom', C + 'Viewx', C + 'Viewy', ROLE]),
               ('uC', [CONFIG['breathe'], CONFIG['wobble'], 1.0, NC])])
 bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + GLASSV)
 ds = place(ca.create(td.resolutionTOP, 'glass_small'), 7, 2); wire(ds, cg)
@@ -1375,7 +1454,7 @@ P(pe, 'op', '..'); P(pe, 'pars', 'Reset Role'); P(pe, 'onpulse', True); P(pe, 'v
 ccb = cdat('cloud_cb', CLOUD_CB, 3, 7)
 wc = place(ca.create(td.webclientDAT, 'cloud_web'), 4, 7); P(wc, 'callbacks', ccb.name)
 cex = cdat('cloud_exec', CLOUD_EXEC, 5, 7, td.executeDAT); P(cex, 'framestart', True)
-for k in ('cloud_busy', 'cloud_sent', 'cloud_seq', 'cloud_init', 'cloud_url'):
+for k in ('cloud_busy', 'cloud_sent', 'cloud_seq', 'cloud_init', 'cloud_url', 'scope_t'):
     ca.unstore(k)
 
 for c in ca.outputConnectors:
