@@ -217,100 +217,41 @@ def onValueChange(channel, sampleIndex, val, prev):
 '''
 
 # ---------------------------------------------------------------- CONFIG: every look/motion tunable lives here
-# (values marked "Tune page" are also live parameters on each .tox)
+# Values marked "Tune" are also live parameters on the Tune page of each .tox (the value here is the default).
 CONFIG = {
-    # background base colour per style mode (dark agar by default, watercolor keeps warm paper)
+    # background base colour per style mode (dark by default, watercolor keeps warm paper)
     'bg': {'ink': (0.030, 0.040, 0.070), 'section': (0.055, 0.030, 0.060), 'fluoro': (0.006, 0.008, 0.018),
-           'pebble': (0.085, 0.095, 0.110), 'watercolor': (0.950, 0.920, 0.850),
-           'ferro': (0.020, 0.018, 0.022)},
-    'bg_grain': 0.6,      # Tune page: fine grain in the empty space
-    'bg_texture': 0.7,    # Tune page: agar mottling / veins / paper fibres
-    # placement and size
-    'slots': 160,         # hard limit on cells per surface (shader loop length)
-    'density': 2.2,       # Tune page: multiplies the panel's Max cells (24-56 -> 53-123) and shrinks cells to fit
-    'size_var': 0.5,      # Tune page: spread of cell sizes (0 = all equal, 1 = a few giants among many small)
-    'size_min': 0.35, 'size_max': 2.4,   # clamp on the random size factor
-    'grow_rate': 0.004,   # share of the remaining growth per frame (smaller = slower growth)
-    'place_tries': 30,    # best-candidate (Poisson-disc style) samples per new cell
-    'repel_range': 1.45,  # soft repulsion reaches this many contact distances
-    'repel_force': 0.00002,
-    # life
-    'breathe': 0.5,       # Tune page: size/opacity pulse, each cell on its own 4-8 s period
-    'breathe_period': (4.0, 8.0),
-    'wobble': 0.6,        # Tune page: amoeba edge movement
-    'wobble_speed': 0.22,
-    'drift': 0.5,         # Tune page: slow current that carries the whole colony
-    'drift_scale': 2.2, 'drift_speed': 0.02,
-    # fluid dye layer under the cells (GPU advection); strength per style mode, 0 = off
-    'dye': {'ink': 0.0, 'section': 0.0, 'fluoro': 0.0, 'pebble': 0.0, 'watercolor': 0.55, 'ferro': 1.0},
-    'dye_amount': 1.0,    # Tune page: master dye strength
-    'dye_emit': 0.05,     # how fast a cell stains the fluid under it
-    'dye_decay': 0.006,   # share of the dye lost per frame
-    'dye_flow': 1.0,      # Tune page: how fast the dye swirls
-    'dye_res': 384,       # sim height in pixels
-    # magnet: one invisible attractor that wanders, and snaps to a newborn cell for a few seconds
-    'magnet': {'ink': 0.0, 'section': 0.0, 'fluoro': 0.0, 'pebble': 0.0, 'watercolor': 0.0, 'ferro': 1.0},   # strength per mode
-    'magnet_amount': 1.0,     # Tune page: master strength
-    'magnet_radius': 0.32,    # Tune page: reach, in screen heights
-    'magnet_pull': 0.00005,   # acceleration toward the magnet at full strength
-    'magnet_stretch': 0.45,   # how far a cell elongates toward the magnet (share of its radius)
-    'magnet_wander': 0.05,    # wander speed
-    'magnet_snap_secs': 4.0,  # how long it sits on a newborn cell
-    # ferro spikes: grow on cells the magnet holds, ease back when it leaves
-    'spike_count': 14, 'spike_len': 0.55, 'spike_sharp': 5.0,
-    'spikes': 1.0,            # Tune page: spike length multiplier
+           'pebble': (0.085, 0.095, 0.110), 'watercolor': (0.950, 0.920, 0.850), 'ferro': (0.022, 0.028, 0.045)},
+    'bg_grain': 0.6,          # Tune: fine grain in the empty space
+    'bg_texture': 0.7,        # Tune: mottling / veins / paper fibres
+    # fluid simulation (stable fluids: advection, pressure solve, vorticity confinement)
+    'sim_res': 512,           # Tune: simulation height in pixels (width follows the aspect)
+    'pressure_iters': 16,     # Jacobi iterations per frame
+    'vorticity': 0.18,        # Tune: swirl kept alive by vorticity confinement (x the panel's Swirl)
+    'vel_fade': 0.006,        # share of the velocity lost per frame
+    'ambient': 0.5,           # Tune: gentle currents so the fluid never stops
+    'dye_fade': 0.0025,       # Tune: share of the dye lost per frame (very slow)
+    'max_density': 1.0,       # Tune: cap on dye density
+    'gloss': 0.7,             # Tune: wet specular highlights
+    'detail': 0.6,            # Tune: fine detail added on top of the simulation
+    # ink drops
+    'drop_size': 0.085,       # radius of a drop in screen heights (x the panel's Cell size / 0.11)
+    'drop_frames': 55,        # how long a drop keeps injecting ink
+    'drop_force': 2.2,        # splash impulse
+    'drop_rate': 0.0025,      # ambient drops per frame at silence (x Audioseed, x Max cells / 40)
+    'drop_rate_audio': 0.10,  # extra drops per frame at full volume
+    'max_drops': 4,           # drops injecting at once
+    # palette snapping: ink colours snap to the nearest colour of the mode's curated palette
+    'pal_snap': 1,            # Tune: 0 = raw camera colours everywhere
+    'palettes': {'ferro': [(1.00, 0.33, 0.04), (0.04, 0.18, 0.85), (1.00, 0.74, 0.18)]},   # deep orange, cobalt, gold
+    'pal_black': {'ferro': 0.3},   # share of rim blobs that are black ink in that mode
 }
 MODES = tuple(CONFIG['bg'])
 NM = len(MODES)
-def _farr(name, vals):
-    return 'const float %s[%d] = float[%d](%s);\n' % (name, len(vals), len(vals), ', '.join('%.4f' % v for v in vals))
-BG_GLSL = ('const float MAGSTRETCH = %.3f;\nconst vec3 SPIKE = vec3(%.1f, %.3f, %.2f);\n' % (CONFIG['magnet_stretch'], CONFIG['spike_count'], CONFIG['spike_len'], CONFIG['spike_sharp'])) + ('const vec2 BREATHE = vec2(%.2f, %.2f);\nconst float WOBSPEED = %.3f;\n' % (CONFIG['breathe_period'] + (CONFIG['wobble_speed'],))) + 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n' + _farr('DYE', [CONFIG['dye'][m] for m in MODES])
+BG_GLSL = 'const vec3 BG[%d] = vec3[%d](' % (NM, NM) + ', '.join('vec3(%.3f, %.3f, %.3f)' % CONFIG['bg'][m] for m in MODES) + ');\n'
+NS = 3 * CONFIG['max_drops']      # splats in the data texture (core + 2 rims per drop)
 
-DYE_GLSL = r'''// Fluid dye: in0 = last frame's dye (feedback), in1 = cell data. Curl-noise flow advects the dye,
-// cells swirl it and stain it with their colour. rgb = premultiplied colour, a = density.
-uniform vec4 uD;   // aspect, time, emit, flow
-uniform vec4 uE;   // decay, cell slots, speed, on
-out vec4 fragColor;
-''' + HELPERS + PAL_GLSL + r'''
-float psi(vec2 q){ return vnoise(q * 3.0 + uD.y * 0.05) + 0.5 * vnoise(q * 7.0 - uD.y * 0.08); }
-void main(){
-    if (uE.w < 0.5) { fragColor = vec4(0.0); return; }
-    vec2 uv = vUV.st;
-    float asp = uD.x;
-    vec2 q = vec2(uv.x * asp, uv.y);
-    float e = 0.01;
-    vec2 v = vec2(psi(q + vec2(0.0, e)) - psi(q - vec2(0.0, e)), psi(q - vec2(e, 0.0)) - psi(q + vec2(e, 0.0))) / (2.0 * e) * 0.0012 * uD.w;
-    vec4 acc = vec4(0.0);
-    int n = int(uE.y);
-    for (int i = 0; i < n; i++) {
-        vec4 a = texelFetch(sTD2DInputs[1], ivec2(4 * i, 0), 0);
-        if (a.w <= 0.001 || a.z <= 0.0) continue;
-        vec2 dv = q - a.xy;
-        float d = length(dv) / a.z;
-        if (d > 2.6) continue;
-        vec4 h = texelFetch(sTD2DInputs[1], ivec2(4 * i + 1, 0), 0);
-        v += vec2(-dv.y, dv.x) / a.z * 0.0005 * uD.w * exp(-d * d) * (h.w > 0.5 ? 1.0 : -1.0);
-        float w = (1.0 - smoothstep(0.45, 1.05, d)) * min(a.w, 1.0);
-        acc += vec4(hsv2rgb(vec3(d < 0.5 ? h.y : h.x, 0.8, 1.0)) * w, w);
-    }
-    vec2 st = uv - v * vec2(1.0 / asp, 1.0) * uE.z;
-    vec2 px = 1.0 / uTD2DInfos[0].res.zw;
-    vec4 c = texture(sTD2DInputs[0], st);
-    vec4 nb = 0.25 * (texture(sTD2DInputs[0], st + vec2(px.x, 0.0)) + texture(sTD2DInputs[0], st - vec2(px.x, 0.0))
-                    + texture(sTD2DInputs[0], st + vec2(0.0, px.y)) + texture(sTD2DInputs[0], st - vec2(0.0, px.y)));
-    c = mix(c, nb, 0.12 * min(uE.z, 1.0)) * (1.0 - uE.x * uE.z);   // frozen while paused
-    if (acc.a > 0.0) c = mix(c, vec4(acc.rgb / acc.a, 1.0), clamp(acc.a, 0.0, 1.0) * uD.z * uE.z);
-    fragColor = max(c, 0.0);
-}
-'''
-
-CELLS_GLSL = r'''// Cells. in0 = data texture, row 0, 4 texels per cell: (x, y, radius, alpha) (hue1, hue2, hue3, seed)
-// (magnet dir x, y, magnet hold, -) (reserved); row 1 = globals: texel 0 = magnet (x, y, strength). in1 = fluid dye.
-uniform vec4 uC;   // dye amount, spike length
-uniform vec4 uA;   // model (0-4), aspect, time, cell slots
-uniform vec4 uB;   // background grain, background texture, breathe, wobble
-out vec4 fragColor;
-''' + HELPERS + PAL_GLSL + BG_GLSL + r'''
+BGFN = r'''
 vec2 vor(vec2 p){
     vec2 i = floor(p), f = fract(p);
     float f1 = 8.0, f2 = 8.0;
@@ -345,121 +286,155 @@ vec3 background(int m, vec2 q){
     return c + (hash12(gl_FragCoord.xy) - 0.5) * uB.x * (paper ? 0.05 : 0.035);
 }
 
-// p = local position / radius, d = wobbled distance (1 = membrane), aa = antialias width
-vec4 cell(int m, vec2 p, float d, float ang, vec3 H, float sd, float aa){
-    vec3 ink = m == 0 ? vec3(0.90, 0.88, 0.80) : vec3(0.08, 0.07, 0.07);   // ink mode draws pale lines on dark
-    float inside = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, d);
-    if (m == 0) {   // ink: dotted body, hatched ring, dark speckled core, ink outlines
-        vec2 vp = vor(p * 9.0 + sd * 10.0);
-        float dots = smoothstep(0.34, 0.26, vp.x);
-        vec3 body = hc(H.x, 0.75, 0.92);
-        vec3 c = mix(body * 0.7, mix(body, vec3(1.0), 0.4), dots);
-        if (d < 0.55) c = hc(H.y, 0.8, 0.8) * (0.8 + 0.2 * sin(ang * 90.0));
-        if (d < 0.36) c = mix(hc(H.z, 0.6, 0.22), hc(H.y, 0.7, 0.7), dots * 0.6);
-        float ol = max(smoothstep(2.0 * aa, 0.0, abs(d - 1.0)),
-                   max(smoothstep(1.5 * aa, 0.0, abs(d - 0.55)), smoothstep(3.0 * aa, 0.0, abs(d - 0.36))));
-        return vec4(mix(c, ink, ol), max(inside, smoothstep(2.0 * aa, 0.0, abs(d - 1.0))));
-    }
-    if (m == 1) {   // section: honeycomb, thick banded border, dense core
-        vec2 vp = vor(p * (6.0 + 6.0 * (1.0 - d)) + sd * 7.0);
-        float wall = smoothstep(0.09, 0.03, vp.y - vp.x);
-        vec3 c = mix(mix(vec3(0.97), hc(H.x, 0.25, 1.0), 0.5), hc(H.x, 0.8, 0.7), wall);
-        if (d > 0.84) c = hc(H.y, 0.85, 0.85) * (0.85 + 0.15 * sin(ang * 140.0));
-        if (d < 0.38) c = mix(hc(H.z, 0.5, 0.95), hc(H.z, 0.85, 0.45), wall);
-        return vec4(mix(c, ink, smoothstep(1.5 * aa, 0.0, abs(d - 1.0)) * 0.8), inside);
-    }
-    if (m == 2) {   // fluoro: glowing honeycomb, hot rim, dark core, halo
-        vec2 vp = vor(p * 8.0 + sd * 5.0);
-        float wall = smoothstep(0.1, 0.02, vp.y - vp.x);
-        vec3 c = mix(hc(H.x, 0.8, 0.12), hc(H.x, 0.75, 1.0), wall);
-        float rim = smoothstep(0.78, 0.9, d);
-        c = mix(c, hc(H.y, 0.9, 1.0) * (0.7 + 0.5 * vnoise(p * 30.0)), rim);
-        if (d < 0.45) c = mix(hc(H.y, 0.7, 0.15), hc(H.y, 0.85, 0.9), step(0.8, hash12(floor(p * 40.0))) * 0.8);
-        float halo = d > 1.0 ? exp(-(d - 1.0) * 10.0) * 0.6 : 0.0;
-        return vec4(d > 1.0 ? hc(H.y, 0.9, 1.0) : c, max(inside, halo));
-    }
-    if (m == 3) {   // pebble: soft gradient, inner colour blob, dark smudge, thin outline
-        vec2 o = (hash22(vec2(sd * 91.0, 3.0)) - 0.5) * 0.7;
-        float blob = smoothstep(0.75, 0.0, length(p - o));
-        vec3 c = mix(hc(H.x, 0.75, 0.95), hc(H.y, 0.8, 0.85), blob);
-        vec2 dir = normalize(hash22(vec2(sd * 13.0, 9.0)) - 0.5);
-        float sm = smoothstep(0.1, 1.0, dot(normalize(p + 1e-4), dir)) * smoothstep(0.2, 1.0, d);
-        c = mix(c, vec3(0.06), sm * 0.85);
-        float ol = smoothstep(1.5 * aa, 0.0, abs(d - 1.0));
-        float haloS = d > 1.0 ? sm * exp(-(d - 1.0) * 6.0) * 0.6 : 0.0;
-        return vec4(d > 1.0 ? vec3(0.06) : mix(c, ink, ol), max(max(inside, ol), haloS));
-    }
-    if (m == 5) {   // ferro: glossy black liquid, coloured meniscus, wet highlights
-        float rim = smoothstep(0.5, 1.0, d);
-        vec3 c = mix(vec3(0.012, 0.012, 0.018), hc(H.x, 0.9, 0.95), pow(rim, 3.0) * 0.9);
-        c += hc(H.y, 0.85, 1.0) * 0.22 * smoothstep(0.6, 0.0, length(p - vec2(0.18, -0.22)));
-        float spec = smoothstep(0.24, 0.0, length((p - vec2(-0.30, 0.36)) * vec2(1.0, 1.7)));
-        c += vec3(1.0) * spec * spec * 0.95 + vec3(1.0) * 0.5 * smoothstep(0.06, 0.0, length(p - vec2(-0.05, 0.5)));
-        c += vec3(0.55, 0.7, 1.0) * 0.3 * smoothstep(0.1, 0.0, abs(d - 0.8)) * smoothstep(-0.1, 0.7, -p.y);
-        return vec4(c, inside);
-    }
-    // watercolor: feathered bloom, darker edge, soft centre, small dark dot
-    float dd = d + 0.14 * (vnoise(p * 6.0 + sd * 20.0) - 0.5);
-    vec3 c = mix(hc(H.y, 0.6, 1.0), hc(H.x, 0.75, 0.95), smoothstep(0.15, 0.7, dd));
-    c = mix(c, hc(H.z, 0.9, 0.45), smoothstep(0.14, 0.06, dd));
-    c *= 1.0 - 0.3 * smoothstep(0.75, 1.0, dd);
-    float a = (1.0 - smoothstep(0.88, 1.0, dd)) * (0.7 + 0.3 * vnoise(p * 14.0 + sd));
-    return vec4(c, a);
-}
+'''
 
+# Data texture (64 x 1): texel 0 = magnet (x, y, strength, radius), 1 = view (cx, cy, zoom, on),
+# texels 8 + 2k, 9 + 2k = splat k: (x, y, radius, strength) (r, g, b, impulse)
+SPLATS = r"""
+#define NS %d
+vec4 S0(int k){ return texelFetch(sTD2DInputs[DATA], ivec2(8 + 2 * k, 0), 0); }
+vec4 S1(int k){ return texelFetch(sTD2DInputs[DATA], ivec2(9 + 2 * k, 0), 0); }
+""" % NS
+
+VEL_GLSL = r"""// Fluid velocity (texels / frame): in0 = last frame's velocity, in1 = data. Advect, fade, vorticity
+// confinement, ambient currents, drop splashes, magnet.
+#define DATA 1
+uniform vec4 uF;   // aspect, time, speed, ambient
+uniform vec4 uV;   // vorticity, velocity fade, splash force
+out vec4 fragColor;
+""" + HELPERS + SPLATS + r"""
+float psi(vec2 q){ return vnoise(q * 2.2 + uF.y * 0.03) + 0.5 * vnoise(q * 5.0 - uF.y * 0.05); }
+vec2 px;
+float curlAt(vec2 uv){
+    return 0.5 * ((texture(sTD2DInputs[0], uv + vec2(px.x, 0.0)).y - texture(sTD2DInputs[0], uv - vec2(px.x, 0.0)).y)
+                - (texture(sTD2DInputs[0], uv + vec2(0.0, px.y)).x - texture(sTD2DInputs[0], uv - vec2(0.0, px.y)).x));
+}
+void main(){
+    vec2 uv = vUV.st;
+    px = 1.0 / uTD2DInfos[0].res.zw;
+    float asp = uF.x, dt = uF.z, S = uTD2DInfos[0].res.w / 512.0;
+    vec2 q = vec2(uv.x * asp, uv.y);
+    vec2 v = texture(sTD2DInputs[0], uv - texture(sTD2DInputs[0], uv).xy * px * dt).xy * (1.0 - uV.y * dt);
+    float c = curlAt(uv);
+    vec2 g = 0.5 * vec2(abs(curlAt(uv + vec2(px.x, 0.0))) - abs(curlAt(uv - vec2(px.x, 0.0))),
+                        abs(curlAt(uv + vec2(0.0, px.y))) - abs(curlAt(uv - vec2(0.0, px.y))));
+    v += uV.x * dt * c * vec2(g.y, -g.x) / (length(g) + 1e-5);
+    float e = 0.02;
+    v += vec2(psi(q + vec2(0.0, e)) - psi(q - vec2(0.0, e)), psi(q - vec2(e, 0.0)) - psi(q + vec2(e, 0.0))) / (2.0 * e) * uF.w * dt * 0.012 * S;
+    for (int k = 0; k < NS; k++) {
+        vec4 s0 = S0(k);
+        if (s0.w <= 0.0) continue;
+        vec4 s1 = S1(k);
+        vec2 dv = q - s0.xy;
+        float d = length(dv) / s0.z;
+        float w = exp(-d * d) * s0.w;
+        v += dv / (length(dv) + 1e-5) * w * smoothstep(0.0, 0.5, d) * s1.w * uV.z * S * dt;
+        v += vec2(-dv.y, dv.x) / s0.z * w * 0.25 * S * dt * ((k & 1) == 0 ? 1.0 : -1.0);
+    }
+    vec4 m = texelFetch(sTD2DInputs[1], ivec2(0, 0), 0);
+    if (m.z > 0.0) {   // magnet: pulls the fluid in and stirs it
+        vec2 dv = m.xy - q;
+        float d = length(dv) + 1e-5;
+        float w = exp(-d * d / (m.w * m.w)) * m.z * smoothstep(0.0, 0.04, d);
+        v += (dv / d * 0.5 + vec2(-dv.y, dv.x) / d * 0.6) * w * S * dt;
+    }
+    if (uv.x < 1.5 * px.x || uv.x > 1.0 - 1.5 * px.x) v.x = 0.0;
+    if (uv.y < 1.5 * px.y || uv.y > 1.0 - 1.5 * px.y) v.y = 0.0;
+    fragColor = vec4(clamp(v, -12.0 * S, 12.0 * S), 0.0, 1.0);
+}
+"""
+
+DIV_GLSL = r"""// Divergence of the velocity
+out vec4 fragColor;
+void main(){
+    vec2 uv = vUV.st, px = 1.0 / uTD2DInfos[0].res.zw;
+    float d = 0.5 * (texture(sTD2DInputs[0], uv + vec2(px.x, 0.0)).x - texture(sTD2DInputs[0], uv - vec2(px.x, 0.0)).x
+                   + texture(sTD2DInputs[0], uv + vec2(0.0, px.y)).y - texture(sTD2DInputs[0], uv - vec2(0.0, px.y)).y);
+    fragColor = vec4(d, 0.0, 0.0, 1.0);
+}
+"""
+
+PRES_GLSL = r"""// Pressure: Jacobi iterations (one per pass). in0 = pressure so far, in1 = divergence
+out vec4 fragColor;
+void main(){
+    vec2 uv = vUV.st, px = 1.0 / uTD2DInfos[0].res.zw;
+    float p = texture(sTD2DInputs[0], uv + vec2(px.x, 0.0)).x + texture(sTD2DInputs[0], uv - vec2(px.x, 0.0)).x
+            + texture(sTD2DInputs[0], uv + vec2(0.0, px.y)).x + texture(sTD2DInputs[0], uv - vec2(0.0, px.y)).x;
+    fragColor = vec4((p - texture(sTD2DInputs[1], uv).x) * 0.25, 0.0, 0.0, 1.0);
+}
+"""
+
+PROJ_GLSL = r"""// Projection: subtract the pressure gradient so the flow is incompressible. in0 = velocity, in1 = pressure
+out vec4 fragColor;
+void main(){
+    vec2 uv = vUV.st, px = 1.0 / uTD2DInfos[0].res.zw;
+    vec2 v = texture(sTD2DInputs[0], uv).xy;
+    v -= 0.5 * vec2(texture(sTD2DInputs[1], uv + vec2(px.x, 0.0)).x - texture(sTD2DInputs[1], uv - vec2(px.x, 0.0)).x,
+                    texture(sTD2DInputs[1], uv + vec2(0.0, px.y)).x - texture(sTD2DInputs[1], uv - vec2(0.0, px.y)).x);
+    fragColor = vec4(v, 0.0, 1.0);
+}
+"""
+
+DYE_GLSL = r"""// Dye: in0 = last frame's dye, in1 = velocity, in2 = data. rgb = colour x density, a = density.
+// Black ink is rgb 0 with density, so it covers what is under it.
+#define DATA 2
+uniform vec4 uD;   // aspect, speed, fade, max density
+out vec4 fragColor;
+""" + HELPERS + SPLATS + r"""
+void main(){
+    vec2 uv = vUV.st, px = 1.0 / uTD2DInfos[0].res.zw;
+    float dt = uD.y;
+    vec2 q = vec2(uv.x * uD.x, uv.y);
+    vec4 c = texture(sTD2DInputs[0], uv - texture(sTD2DInputs[1], uv).xy * px * dt) * (1.0 - uD.z * dt);
+    for (int k = 0; k < NS; k++) {
+        vec4 s0 = S0(k);
+        if (s0.w <= 0.0) continue;
+        vec2 dv = q - s0.xy;
+        float d = length(dv) / s0.z;
+        d += 0.25 * (vnoise(q * 40.0 + float(k) * 9.0) - 0.5);          // ragged edge
+        c = mix(c, vec4(S1(k).rgb, 1.0) * uD.w, clamp(exp(-d * d * 1.6) * s0.w * dt * 0.22, 0.0, 1.0));
+    }
+    if (c.a > uD.w) c *= uD.w / c.a;
+    fragColor = max(c, 0.0);
+}
+"""
+
+SPEC_GLSL = r"""// The specimen: in0 = dye, in1 = data. Liquid shading: dye density is a height field, so its slope gives
+// wet highlights and a darker meniscus; thin ink is translucent.
+uniform vec4 uA;   // model, aspect, time
+uniform vec4 uB;   // background grain, background texture, gloss, detail
+out vec4 fragColor;
+""" + HELPERS + PAL_GLSL + BG_GLSL + BGFN + r"""
 void main(){
     int m = int(uA.x + 0.5);
-    float asp = uA.y;
-    vec2 q = vec2(vUV.s * asp, vUV.t);
+    vec2 uv = vUV.st;
+    vec2 q = vec2(uv.x * uA.y, uv.y);
+    vec2 px = 1.0 / uTD2DInfos[0].res.zw;
+    vec2 wuv = uv + (vec2(vnoise(q * 110.0 + uA.z * 0.05), vnoise(q * 110.0 + 31.0 - uA.z * 0.04)) - 0.5) * px * 1.2 * uB.w;
+    vec4 d = texture(sTD2DInputs[0], wuv);
+    float a = clamp(d.a, 0.0, 1.0);
+    vec3 ink = d.rgb / max(d.a, 1e-3);
+    float hx = texture(sTD2DInputs[0], wuv + vec2(px.x, 0.0)).a - texture(sTD2DInputs[0], wuv - vec2(px.x, 0.0)).a;
+    float hy = texture(sTD2DInputs[0], wuv + vec2(0.0, px.y)).a - texture(sTD2DInputs[0], wuv - vec2(0.0, px.y)).a;
+    float fine = (vnoise(q * 260.0) - 0.5) * 0.02 * uB.w * a;
+    vec3 n = normalize(vec3(-(hx + fine) * 5.0, -(hy - fine) * 5.0, 1.0));
+    vec3 H = normalize(normalize(vec3(-0.45, 0.55, 0.7)) + vec3(0.0, 0.0, 1.0));
+    float cov = smoothstep(0.06, 0.55, a);
+    float spec = pow(max(dot(n, H), 0.0), 70.0) * smoothstep(0.05, 0.35, a);
+    float slope = 1.0 - n.z;
     vec3 col = background(m, q);
-    float dyeK = DYE[m] * uC.x;
-    if (dyeK > 0.0) {
-        vec4 dy = texture(sTD2DInputs[1], vUV.st);
-        vec3 dc = dy.rgb / max(dy.a, 1e-3);
-        float da = clamp(dy.a, 0.0, 1.0) * dyeK;
-        if (dot(BG[m], vec3(0.333)) > 0.5) col *= mix(vec3(1.0), mix(dc, vec3(1.0), 0.25), da);   // paper: pigment stains
-        else col = mix(col, dc * 0.55, da * 0.8) + dc * da * 0.12;                                 // dark: ink in liquid
+    if (dot(BG[m], vec3(0.333)) > 0.5) {             // paper: pigment stains, pools darker where it piles up
+        col *= mix(vec3(1.0), mix(ink, vec3(1.0), 0.12), cov);
+        col *= 1.0 - 0.45 * min(1.0, slope * 6.0) * cov;
+    } else {
+        col = mix(col, ink * (0.30 + 0.80 * a), cov);
+        col += ink * 0.35 * min(1.0, slope * 5.0) * cov;                       // bright meniscus
+        if (m == 2) col += ink * a * 0.5;                                       // fluoro glows
+        col += vec3(1.0) * spec * uB.z + vec3(0.6, 0.75, 1.0) * 0.06 * uB.z * cov * smoothstep(0.2, 0.9, 1.0 - uv.y + 0.4 * uv.x);
     }
-    float px = 1.0 / uTDOutputInfo.res.w;
-    int n = int(uA.w);
-    for (int i = 0; i < n; i++) {
-        vec4 a = texelFetch(sTD2DInputs[0], ivec2(4 * i, 0), 0);
-        if (a.w <= 0.001 || a.z <= 0.0) continue;
-        float aw = min(a.w, 1.0), gw = max(a.w - 1.0, 0.0);   // alpha above 1 = burst glow
-        vec2 dv = q - a.xy;
-        if (dot(dv, dv) > a.z * a.z * 5.0) continue;
-        vec4 h = texelFetch(sTD2DInputs[0], ivec2(4 * i + 1, 0), 0);
-        float br = sin(uA.z * 6.2832 / mix(BREATHE.x, BREATHE.y, fract(h.w * 37.7)) + h.w * 91.0);   // own period and phase
-        aw *= 1.0 - 0.10 * uB.z * (0.5 - 0.5 * br);
-        vec2 p = dv / (a.z * (1.0 + 0.07 * uB.z * br));
-        vec4 g = texelFetch(sTD2DInputs[0], ivec2(4 * i + 2, 0), 0);
-        if (g.z > 0.002) {   // stretch toward the magnet: teardrop, longer on the near side
-            float al2 = dot(p, g.xy);
-            p -= g.xy * al2 * (1.0 - 1.0 / (1.0 + MAGSTRETCH * g.z * (al2 > 0.0 ? 1.6 : 0.5)));
-        }
-        if (m == 3) p = vec2(p.x * 0.65, p.y * 1.1);
-        float ang = atan(p.y, p.x);
-        vec2 cd = vec2(cos(ang), sin(ang));
-        float tw = uA.z * WOBSPEED;
-        float nz = vnoise(cd * 1.3 + h.w * 40.0 + vec2(tw, -tw * 0.7)) + 0.5 * vnoise(cd * 2.9 + h.w * 71.0 - vec2(tw * 1.6, tw)) - 0.75;
-        float wob = 1.0 + (m == 3 ? 0.05 : 0.09) * sin(3.0 * ang + h.w * 6.28) * (1.0 - 0.5 * uB.w) + (m == 3 ? 0.14 : 0.24) * uB.w * nz;
-        if (m == 5) wob += SPIKE.y * uC.y * g.z * pow(0.5 + 0.5 * cos(SPIKE.x * ang + h.w * 6.28), SPIKE.z);
-        float d = length(p) / wob;
-        vec4 c = cell(m, p, d, ang, h.xyz, h.w, 1.5 * px / a.z);
-        if (gw > 0.0) {
-            vec3 hc = hsv2rgb(vec3(h.x, 0.75, 1.0));
-            c.rgb = m == 4 ? mix(c.rgb, c.rgb * hc, gw * 0.6) : mix(c.rgb, c.rgb * 0.5 + hc * 0.7, gw * 0.6);
-            float halo = gw * 0.5 * (1.0 - smoothstep(0.6, 1.4, length(p)));
-            col = m == 4 ? mix(col, col * hc, halo) : (m == 2 ? col + hc * halo * 0.6 : mix(col, hc, halo * 0.6));
-        }
-        float al = c.a * aw;
-        if (m == 4) col = mix(col, col * c.rgb, al);
-        else if (m == 2) col = col * (1.0 - al * 0.5) + c.rgb * al;
-        else col = mix(col, c.rgb, al);
-    }
-    fragColor = TDOutputSwizzle(vec4(col, 1.0));
+    fragColor = TDOutputSwizzle(vec4(clamp(col, 0.0, 1.0), 1.0));
 }
-'''
+"""
 
 GLASS = r'''// Frosted glass in front of the cells: in0 = cells, in1 = soft blur, in2 = wide blur (1/8 res)
 // Rough glass scatters each ray in a random direction: wide Gaussian diffusion, a per-pixel jittered
@@ -646,75 +621,60 @@ def onFrameStart(frame):
     return
 '''
 
-CELLS_PY = 'CFG = %r\n' % CONFIG + r'''# Cell life: volume -> spawn rate and size; cells grow, drift, pack, fade. TEX feeds the cells Script TOP.
-import numpy as np
-N = int(CFG['slots'])
-rng = np.random.default_rng()
-pos = np.zeros((N, 2), 'f4'); vel = np.zeros((N, 2), 'f4')
-rad = np.zeros(N, 'f4'); tgt = np.zeros(N, 'f4'); alpha = np.zeros(N, 'f4')
-hue = np.zeros((N, 3), 'f4'); seed = np.zeros(N, 'f4'); age = np.zeros(N, 'f4'); glow = np.zeros(N, 'f4')
-alive = np.zeros(N, bool); dying = np.zeros(N, bool)
-TEX = np.zeros((2, 4 * N, 4), 'f4')   # row 0: 4 texels per cell; row 1: globals (attractor, bubbles)
+CELLS_PY = 'CFG = %r\n' % CONFIG + r"""# The slide: ink drops fall into the fluid. A drop = a core splat plus two rim splats that orbit it,
+# written into TEX for the fluid shaders. Drops come from new camera colours (burst) and from sound.
+import numpy as np, colorsys
+NSLOT = int(CFG['max_drops'])
+TEX = np.zeros((1, 64, 4), 'f4')
 STAT = {'count': 0, 'cover': 0.0}
-mag = np.zeros(N, 'f4')                 # how strongly the magnet holds each cell (0-1, eased)
-mdir = np.zeros((N, 2), 'f4')           # unit vector from the cell toward the magnet
-MAG = {'pos': np.array([0.5, 0.5], 'f4'), 'snap': -1, 'until': -1e9, 'k': 0.0}
+DROPS = []                                   # active drops, oldest first
+RECENT = []                                  # last landing spots, so drops spread out
+MAG = {'x': 0.5, 'y': 0.5, 'k': 0.0, 'r': 0.3}
+VIEW = {'x': 0.5, 'y': 0.5, 'zoom': 1.0, 'on': 0.0}
+rng = np.random.default_rng()
 W_POOL = np.array([0.34, 0.24, 0.18, 0.13, 0.11])
 
 def _p(n):
     return getattr(parent().par, n).eval()
 
-def _size():
-    # log-normal size factor: many small cells, a few large; scaled down as the colony gets denser
-    f = float(np.clip(np.exp(rng.normal(0.0, 0.9 * _p('Sizevar'))), CFG['size_min'], CFG['size_max']))
-    return f
-
 def reset():
-    alive[:] = False; dying[:] = False; alpha[:] = 0
+    DROPS.clear(); RECENT.clear()
 
-GAP = 1.18      # collision radius vs drawn radius (covers the wobbly membrane)
-BOUNCE = 0.85
+def _rgb(h, rim=False):
+    # camera hue -> ink colour, snapped to the mode's curated palette when Palsnap is on
+    c = colorsys.hsv_to_rgb(float(h) % 1.0, 0.9, 1.0)
+    mode = parent().par.Model.eval()
+    pal = CFG['palettes'].get(mode) if _p('Palsnap') else None
+    if pal:
+        if rim and rng.random() < CFG['pal_black'].get(mode, 0.0):
+            return (0.0, 0.0, 0.0)
+        hs = [colorsys.rgb_to_hsv(*k)[0] for k in pal]
+        c = pal[int(np.argmin([abs((float(h) - x + 0.5) % 1.0 - 0.5) for x in hs]))]
+    return c
 
-def _spawn(wall, asp, side, pal, level):
-    free = np.where(~alive)[0]
-    if len(free) == 0:
-        return
-    i = free[0]
-    if wall:
-        p = np.array([(side * 0.5 + 0.05 + rng.random() * 0.4) * asp, -0.1], 'f4')
-    else:
-        c = (rng.random((int(CFG['place_tries']), 2)) * 0.9 + 0.05).astype('f4')
-        if alive.any():
-            gap = np.min(np.linalg.norm(c[:, None, :] - pos[alive][None], axis=2) - rad[alive][None], axis=1)
-            p = c[int(np.argmax(gap))]
-        else:
-            p = c[0]
-    pos[i] = p; vel[i] = 0
-    tgt[i] = _p('Cellsize') * _size() * (0.75 + 0.9 * level) * (1.6 if wall else 1.0) / np.sqrt(max(0.3, _p('Density')))
-    rad[i] = tgt[i] * 0.04
-    if wall:
-        k = rng.permutation([0, 1, 4] if side == 0 else [2, 3, 4])
-    else:
-        k = rng.choice(5, 3, replace=False, p=W_POOL)
-    hue[i] = [pal[k[0]], pal[k[1]], pal[k[2]]]
-    seed[i] = rng.random(); age[i] = 0; alpha[i] = 0; glow[i] = 0; mag[i] = 0
-    alive[i] = True; dying[i] = False
-    MAG['snap'] = int(i); MAG['until'] = absTime.seconds + CFG['magnet_snap_secs']
+def _spot(asp):
+    c = rng.random((12, 2)) * [0.8 * asp, 0.8] + [0.1 * asp, 0.1]
+    if not RECENT:
+        return c[0]
+    r = np.array(RECENT)
+    return c[int(np.argmax(np.min(np.linalg.norm(c[:, None, :] - r[None], axis=2), axis=1)))]
+
+def drop(x, y, hues, size=1.0, force=1.0):
+    if len(DROPS) >= NSLOT:
+        DROPS.pop(0)
+    DROPS.append({'x': float(x), 'y': float(y), 'r': CFG['drop_size'] * _p('Cellsize') / 0.11 * size,
+                  'col': [_rgb(hues[0]), _rgb(hues[1], True), _rgb(hues[2], True)],
+                  'age': 0.0, 'ang': rng.random() * 6.2832, 'force': CFG['drop_force'] * force})
+    RECENT.append([x, y]); del RECENT[:-6]
 
 def burst(h, x, y):
-    # a cluster of new cells in the camera's new colour, blooming outward from (x, y)
-    k = int(_p('Burst'))
+    # a new colour in the camera: a big drop of that colour lands at the matching spot on the slide
+    k = _p('Burst')
     if _p('Role') == 'wall' or k <= 0 or _p('Pause') or _p('Speed') <= 0:
         return
-    for i in np.where(~alive)[0][:k]:
-        a = rng.random() * 6.2832; r = 0.03 + 0.12 * np.sqrt(rng.random())
-        pos[i] = [min(0.95, max(0.05, x + r * np.cos(a))), min(0.95, max(0.05, y + r * np.sin(a)))]
-        vel[i] = [0.0007 * np.cos(a), 0.0007 * np.sin(a)]
-        tgt[i] = _p('Cellsize') * max(1.0, _size()) / np.sqrt(max(0.3, _p('Density'))) * 1.3
-        rad[i] = tgt[i] * 0.5
-        hue[i] = (h + rng.normal(0.0, 0.02, 3)) % 1.0
-        seed[i] = rng.random(); age[i] = 0; alpha[i] = 0.3; glow[i] = 1.0
-        alive[i] = True; dying[i] = False
+    pal = [op('palette')[i].eval() for i in range(5)]
+    far = sorted(pal, key=lambda v: -abs((v - h + 0.5) % 1.0 - 0.5))
+    drop(min(0.92, max(0.08, x)), min(0.92, max(0.08, y)), [h, far[0], (h + 0.04) % 1.0], 0.8 + k / 16.0 * 0.6, 1.6)
 
 def onFrameStart(frame):
     wall = _p('Role') == 'wall'
@@ -723,114 +683,35 @@ def onFrameStart(frame):
     l = op('level1')
     level = 0.0 if wall or not l.numChans else float(min(1.0, max(0.0, l[0].eval())))
     pal = [op('palette')[i].eval() for i in range(5)]
-    maxn = int(min(N, max(1, _p('Cellcount') * _p('Density'))))
-    n = int(alive.sum())
-    if wall:
-        for side, cam in ((0, 'cam1'), (1, 'cam2')):
-            rate = _p('Audioseed') * (0.06 if op(cam).par.index.eval() == 1 else 0.01)
-            if n < maxn and rng.random() < rate * speed:
-                _spawn(True, asp, side, pal, 0.3)
-                n += 1
-    else:
-        live = np.where(alive & ~dying)[0]
-        rate = _p('Audioseed') * (0.008 + 0.35 * level) if n >= 6 else 0.2
-        if rng.random() < rate * speed:
-            if len(live) >= maxn:
-                if len(live):
-                    dying[live[np.argmax(age[live])]] = True
-            else:
-                _spawn(False, asp, 0, pal, level)
-    live = np.where(alive & ~dying)[0]
-    if len(live) > maxn:
-        dying[live[np.argsort(-age[live])[:len(live) - maxn]]] = True
-    idx = np.where(alive)[0]
-    if len(idx):
-        P = pos[idx].copy(); R = rad[idx].copy(); V = vel[idx].copy()
-        t = absTime.seconds
-        flow = np.stack([np.sin(seed[idx] * 12.9 + t * 0.03 + P[:, 1] * 2.0),
-                         np.cos(seed[idx] * 7.3 + t * 0.025 + P[:, 0] * 2.0)], 1)
-        V = V * (1.0 - 0.015 * speed) + flow * 0.000006 * (0.3 + _p('Swirl')) * speed
-        ds, dt = CFG['drift_scale'], t * CFG['drift_speed']     # one shared current: neighbours move together
-        cur = np.stack([np.sin(P[:, 1] * ds + dt) + 0.6 * np.sin(P[:, 0] * ds * 0.7 - dt * 1.3 + 1.7),
-                        np.cos(P[:, 0] * ds - dt * 0.8) + 0.6 * np.cos(P[:, 1] * ds * 0.6 + dt * 1.1 + 4.2)], 1)
-        V += cur * 0.000008 * _p('Drift') * speed
-        if speed > 0 and len(idx) > 1:                          # soft repulsion before contact
-            d = P[:, None, :] - P[None, :, :]
-            dist = np.linalg.norm(d, axis=2) + 1e-6
-            reach = (R[:, None] + R[None, :]) * GAP * CFG['repel_range']
-            push = np.clip(1.0 - dist / reach, 0, None)
-            np.fill_diagonal(push, 0)
-            V += (d / dist[..., None] * push[..., None]).sum(1) * CFG['repel_force'] * speed
-        if wall:
-            V[:, 1] += 0.000004 * (0.2 + _p('Gravity')) * speed
-        mk = CFG['magnet'].get(parent().par.Model.eval(), 0.0) * _p('Magnet')
-        MAG['k'] = mk
-        if mk > 0:
-            if t < MAG['until'] and alive[MAG['snap']]:
-                goal = pos[MAG['snap']]
-            else:
-                w = t * CFG['magnet_wander']
-                goal = np.array([asp * (0.5 + 0.36 * np.sin(w * 1.0 + 1.3) + 0.08 * np.sin(w * 3.1)),
-                                 0.5 + 0.36 * np.sin(w * 1.37) + 0.08 * np.cos(w * 2.3)], 'f4')
-            MAG['pos'] += (goal - MAG['pos']) * min(1.0, 0.03 * max(speed, 0.2))
-            dm = MAG['pos'][None, :] - P
-            dl = np.linalg.norm(dm, axis=1) + 1e-6
-            near = np.clip(1.0 - dl / max(0.02, _p('Magnetradius')), 0, 1) ** 1.5 * min(1.0, mk)
-            V += dm / dl[:, None] * (near * np.minimum(1.0, dl / (R + 1e-6)))[:, None] * CFG['magnet_pull'] * mk * speed
-            mag[idx] += (near - mag[idx]) * 0.05
-            mdir[idx] = dm / dl[:, None]
-        else:
-            mag[idx] *= 0.95
-        sp = np.linalg.norm(V, axis=1, keepdims=True) + 1e-9
-        V *= np.minimum(1.0, 0.001 / sp)
-        P += V * speed
-        gap = GAP / 0.65 if parent().par.Model.eval() == 'pebble' else GAP   # pebble is drawn 1/0.65 wider
-        touch = np.zeros(len(idx), bool)
-        for _ in range(4 if speed > 0 else 0):
-            d = P[:, None, :] - P[None, :, :]
-            dist = np.linalg.norm(d, axis=2) + 1e-6
-            nrm = d / dist[..., None]
-            ov = np.clip((R[:, None] + R[None, :]) * gap - dist, 0, None)
-            np.fill_diagonal(ov, 0)
-            hit = ov > 0
-            if not hit.any():
-                break
-            touch |= hit.any(1)
-            P += (nrm * ov[..., None]).sum(1) * 0.5
-            rv = ((V[:, None, :] - V[None, :, :]) * nrm).sum(2)
-            imp = np.where(hit & (rv < 0), -rv * (1.0 + BOUNCE) * 0.5, 0.0)
-            V += (nrm * imp[..., None]).sum(1)
-        lo = R * gap; hi = asp - R * gap
-        V[:, 0] = np.where(P[:, 0] < lo, np.abs(V[:, 0]) * BOUNCE, np.where(P[:, 0] > hi, -np.abs(V[:, 0]) * BOUNCE, V[:, 0]))
-        P[:, 0] = np.clip(P[:, 0], lo, np.maximum(lo, hi))
-        if wall:
-            dying[idx[P[:, 1] - R > 1.0]] = True
-        else:
-            hi = 1.0 - R * gap
-            V[:, 1] = np.where(P[:, 1] < lo, np.abs(V[:, 1]) * BOUNCE, np.where(P[:, 1] > hi, -np.abs(V[:, 1]) * BOUNCE, V[:, 1]))
-            P[:, 1] = np.clip(P[:, 1], lo, np.maximum(lo, hi))
-        R = np.where(touch, R * (1.0 - 0.002 * speed), R + (tgt[idx] - R) * CFG['grow_rate'] * speed)
-        pos[idx] = P; vel[idx] = V; rad[idx] = R
-        old = idx[age[idx] > 6.0]            # colour tide: settled cells drift to the nearest current camera hue
-        if len(old) and speed > 0:
-            d = (np.array(pal, 'f4')[None, None, :] - hue[old][:, :, None] + 0.5) % 1.0 - 0.5
-            near = np.take_along_axis(d, np.abs(d).argmin(2)[..., None], 2)[..., 0]
-            hue[old] = (hue[old] + near * 0.004 * speed) % 1.0
-        glow[idx] = np.maximum(0.0, glow[idx] - 0.006 * speed)
-        age[idx] += speed / 60.0
-        alpha[idx] = np.where(dying[idx], alpha[idx] - 0.01 * speed, np.minimum(1.0, alpha[idx] + 0.02 * speed))
-        gone = idx[dying[idx] & (alpha[idx] <= 0)]
-        alive[gone] = False; dying[gone] = False
-    a = np.where(alive, np.clip(alpha, 0, 1), 0)
-    TEX[0, 0::4, 0] = pos[:, 0]; TEX[0, 0::4, 1] = pos[:, 1]; TEX[0, 0::4, 2] = rad; TEX[0, 0::4, 3] = a + np.where(a > 0, glow, 0)
-    TEX[0, 1::4, 0:3] = hue; TEX[0, 1::4, 3] = seed
-    TEX[0, 2::4, 0:2] = mdir; TEX[0, 2::4, 2] = mag
-    TEX[1, 0, 0:2] = MAG['pos']; TEX[1, 0, 2] = MAG['k']
-    STAT['count'] = int(alive.sum())
-    STAT['cover'] = float((np.pi * rad ** 2 * a).sum() / asp)
+    rate = _p('Audioseed') * (CFG['drop_rate'] + CFG['drop_rate_audio'] * level) * _p('Cellcount') / 40.0
+    if speed > 0 and len(DROPS) < NSLOT and rng.random() < rate * speed * (asp if wall else 1.0):
+        k = rng.choice(5, 3, replace=False, p=W_POOL)
+        x, y = _spot(asp)
+        drop(x, y, [pal[k[0]], pal[k[1]], pal[k[2]]], 0.6 + 0.9 * level + 0.3 * rng.random(), 0.7 + level)
+    TEX[0, 8:, :] = 0
+    ttl = float(CFG['drop_frames'])
+    for d in list(DROPS):
+        d['age'] += speed
+        if d['age'] >= ttl:
+            DROPS.remove(d)
+    for j, d in enumerate(DROPS):
+        f = d['age'] / ttl
+        st = (1.0 - f) ** 0.7
+        b = 8 + 6 * j
+        TEX[0, b] = (d['x'], d['y'], d['r'] * (0.45 + 0.75 * f), st)
+        TEX[0, b + 1] = (*d['col'][0], d['force'] * (1.0 - f) ** 2)
+        for i in (1, 2):
+            a = d['ang'] + f * 2.6 + 3.1416 * i
+            rr = d['r'] * (0.35 + 0.8 * f)
+            TEX[0, b + 2 * i] = (d['x'] + np.cos(a) * rr, d['y'] + np.sin(a) * rr, d['r'] * 0.5, st * 0.85)
+            TEX[0, b + 2 * i + 1] = (*d['col'][i], 0.0)
+    TEX[0, 0] = (MAG['x'], MAG['y'], MAG['k'], MAG['r'])
+    TEX[0, 1] = (VIEW['x'], VIEW['y'], VIEW['zoom'], VIEW['on'])
+    STAT['count'] = len(DROPS)
+    STAT['cover'] = min(1.0, 0.15 + 0.2 * len(DROPS))
     op('cells').cook(force=True)
     return
-'''
+"""
 
 CELLS_TOP = r'''def onSetupParameters(scriptOp):
     return
@@ -842,7 +723,8 @@ def onCook(scriptOp):
 
 RESET = r'''def _reset():
     op('cells_exec').module.reset()
-    op('dye_fb').par.resetpulse.pulse()   # clear the fluid dye too
+    for n in ('vel_fb', 'pres_fb', 'dye_fb'):   # clear the fluid too
+        op(n).par.resetpulse.pulse()
 
 def onPulse(par):
     if par.name == 'Reset':
@@ -1000,20 +882,18 @@ addnum(lk, 'float', 'Wallglass', 'Wall: share of the frost', 0.3, 0, 1)
 tn = ca.appendCustomPage('Tune')
 addnum(tn, 'float', 'Bggrain', 'Background grain', CONFIG['bg_grain'], 0, 1)
 addnum(tn, 'float', 'Bgtexture', 'Background texture', CONFIG['bg_texture'], 0, 1)
-addnum(tn, 'float', 'Density', 'Colony density (x Max cells)', CONFIG['density'], 0.5, 4)
-addnum(tn, 'float', 'Sizevar', 'Size variation', CONFIG['size_var'], 0, 1)
-addnum(tn, 'float', 'Breathe', 'Breathing', CONFIG['breathe'], 0, 1)
-addnum(tn, 'float', 'Wobble', 'Edge wobble', CONFIG['wobble'], 0, 1)
-addnum(tn, 'float', 'Drift', 'Colony drift', CONFIG['drift'], 0, 1)
-addnum(tn, 'float', 'Dye', 'Fluid dye amount', CONFIG['dye_amount'], 0, 1)
-addnum(tn, 'float', 'Dyeflow', 'Fluid dye flow', CONFIG['dye_flow'], 0, 3)
-addnum(tn, 'float', 'Magnet', 'Magnet strength', CONFIG['magnet_amount'], 0, 2)
-addnum(tn, 'float', 'Magnetradius', 'Magnet radius', CONFIG['magnet_radius'], 0.05, 1)
-addnum(tn, 'float', 'Spikes', 'Ferro spike length', CONFIG['spikes'], 0, 2)
+addnum(tn, 'int', 'Simres', 'Fluid resolution', CONFIG['sim_res'], 128, 1024)
+addnum(tn, 'float', 'Vorticity', 'Swirl strength', CONFIG['vorticity'], 0, 1)
+addnum(tn, 'float', 'Ambient', 'Ambient currents', CONFIG['ambient'], 0, 2)
+addnum(tn, 'float', 'Dyefade', 'Dye fade per frame', CONFIG['dye_fade'], 0, 0.01)
+addnum(tn, 'float', 'Maxdensity', 'Max dye density', CONFIG['max_density'], 0.2, 2)
+addnum(tn, 'float', 'Gloss', 'Wet gloss', CONFIG['gloss'], 0, 1)
+addnum(tn, 'float', 'Detail', 'Fine detail', CONFIG['detail'], 0, 1)
+addnum(tn, 'int', 'Palsnap', 'Snap ink to curated palette (0/1)', CONFIG['pal_snap'], 0, 1)
 addnum(lk, 'float', 'Grain', 'Grain', 0.5, 0, 1)
-addnum(lk, 'int', 'Cellcount', 'Max cells', 40, 1, 96)
-addnum(lk, 'float', 'Cellsize', 'Cell size', 0.11, 0.02, 0.3)
-addnum(lk, 'int', 'Burst', 'Colour burst cells (0 = off)', 16, 0, 24)
+addnum(lk, 'int', 'Cellcount', 'Ink drop rate (40 = normal)', 40, 1, 96)
+addnum(lk, 'float', 'Cellsize', 'Ink drop size', 0.11, 0.02, 0.3)
+addnum(lk, 'int', 'Burst', 'New-colour drop size (0 = off)', 16, 0, 24)
 add_controls(ca)
 ca.par.Showinputs.default = ca.par.Showinputs.val = False
 
@@ -1028,8 +908,10 @@ def cdat(name, text, x, y, optype=td.textDAT):
     return d
 
 hist_frag = cdat('hist_frag', HIST, 0, -1)
-cells_frag = cdat('cells_frag', CELLS_GLSL, 1, -1)
+cells_frag = cdat('cells_frag', SPEC_GLSL, 1, -1)
 dye_frag = cdat('dye_frag', DYE_GLSL, 1, -3)
+vel_frag = cdat('vel_frag', VEL_GLSL, 2, -3); div_frag = cdat('div_frag', DIV_GLSL, 3, -3)
+pres_frag = cdat('pres_frag', PRES_GLSL, 4, -3); proj_frag = cdat('proj_frag', PROJ_GLSL, 5, -3)
 glass_frag = cdat('glass_frag', GLASS, 2, -1)
 proof_frag = cdat('proof_frag', PROOF, 3, -1)
 cells_cb = cdat('cells_script', CELLS_TOP, 3, -1)
@@ -1073,23 +955,40 @@ for k in (1, 2):
 # ---- cells -> frosted glass
 data = place(ca.create(td.scriptTOP, 'cells'), 5, 0)
 P(data, 'callbacks', cells_cb.name); M(data, 'format', ['rgba32float'])
-DYEON = "(1 if %sDye > 0 and %r[%sModel.menuIndex] > 0 else 0)" % (C, [CONFIG['dye'][m] for m in MODES], C)
-dz = place(ca.create(td.constantTOP, 'dye_zero'), 5, 2); res(dz, 8, 8); M(dz, 'format', ['rgba16float'])
+SPD = '(0.0 if %sPause else float(%sSpeed))' % (C, C)
+SW, SH = 'int(%sSimres * %s)' % (C, ASP), 'int(%sSimres)' % C
+zero = place(ca.create(td.constantTOP, 'fluid_zero'), 5, 2); res(zero, 8, 8); M(zero, 'format', ['rgba16float'])
 for ch in ('colorr', 'colorg', 'colorb', 'alpha'):
-    P(dz, ch, 0)
-dfb = place(ca.create(td.feedbackTOP, 'dye_fb'), 5, 3); wire(dfb, dz)
-dy = place(ca.create(td.glslTOP, 'dye'), 6, 3); wire(dy, dfb, data)
-P(dy, 'pixeldat', dye_frag.name); M(dy, 'format', ['rgba16float']); M(dy, 'inputfiltertype', ['linear']); M(dy, 'inputextenduv', ['hold'])
-res(dy, "int(%d * %s) if %s else 8" % (CONFIG['dye_res'], ASP, DYEON), "%d if %s else 8" % (CONFIG['dye_res'], DYEON))
-uniforms(dy, [('uD', [ASP, 'absTime.seconds', CONFIG['dye_emit'], C + 'Dyeflow']),
-              ('uE', [CONFIG['dye_decay'], CONFIG['slots'], '0.0 if %sPause else float(%sSpeed)' % (C, C), DYEON])])
+    P(zero, ch, 0)
+
+def fluid(name, frag, x, y, *ins):
+    g = place(ca.create(td.glslTOP, name), x, y); wire(g, *ins)
+    P(g, 'pixeldat', frag.name); M(g, 'format', ['rgba16float']); M(g, 'inputfiltertype', ['linear']); M(g, 'inputextenduv', ['hold'])
+    res(g, SW, SH)
+    return g
+
+def fback(name, x, y):
+    f = place(ca.create(td.feedbackTOP, name), x, y); wire(f, zero)
+    return f
+
+vfb = fback('vel_fb', 5, 3)
+vel = fluid('vel', vel_frag, 6, 3, vfb, data)
+uniforms(vel, [('uF', [ASP, 'absTime.seconds', SPD, C + 'Ambient']),
+               ('uV', ['%sVorticity * (0.4 + 1.2 * %sSwirl)' % (C, C), CONFIG['vel_fade'], 1.0, 0])])
+div = fluid('div', div_frag, 7, 3, vel)
+pfb = fback('pres_fb', 6, 4)
+pres = fluid('pres', pres_frag, 7, 4, pfb, div); P(pres, 'npasses', CONFIG['pressure_iters'])
+proj = fluid('proj', proj_frag, 8, 3, vel, pres)
+P(vfb, 'top', proj.name); P(pfb, 'top', pres.name)
+dfb = fback('dye_fb', 5, 5)
+dy = fluid('dye', dye_frag, 6, 5, dfb, proj, data)
+uniforms(dy, [('uD', [ASP, SPD, C + 'Dyefade', C + 'Maxdensity'])])
 P(dfb, 'top', dy.name)
-cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, data, dy)
-P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed'])
+cg = place(ca.create(td.glslTOP, 'cells_render'), 6, 0); wire(cg, dy, data)
+P(cg, 'pixeldat', cells_frag.name); M(cg, 'format', ['rgba8fixed']); M(cg, 'inputfiltertype', ['linear']); M(cg, 'inputextenduv', ['hold'])
 res(cg, "max(1, int(op('../resolution')[0] / 2))", "max(1, int(op('../resolution')[1] / 2))")
-uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', CONFIG['slots']]),
-              ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Breathe', C + 'Wobble']),
-              ('uC', [C + 'Dye', C + 'Spikes', 0, 0])])
+uniforms(cg, [('uA', [C + 'Model.menuIndex', ASP, 'absTime.seconds', 0]),
+              ('uB', [C + 'Bggrain', C + 'Bgtexture', C + 'Gloss', C + 'Detail'])])
 bl = place(ca.create(td.blurTOP, 'glass_blur'), 7, 1); wire(bl, cg); P(bl, 'size', expr='2 + 18 * ' + GLASSV)
 ds = place(ca.create(td.resolutionTOP, 'glass_small'), 7, 2); wire(ds, cg)
 res(ds, "max(1, int(op('../resolution')[0] / 8))", "max(1, int(op('../resolution')[1] / 8))")
@@ -1115,7 +1014,7 @@ P(no, 'active', expr=ROLE + ' == 0')
 # ---- generative drone (cell coverage -> loudness)
 drones = []
 for side, freq, col in (('l', 110.0, 0), ('r', 82.41, 1)):
-    o = place(ca.create(td.audiooscillatorCHOP, 'drone_' + side), 5, 4 + col)
+    o = place(ca.create(td.audiooscillatorCHOP, 'drone_' + side), 9, 4 + col)
     M(o, 'wavetype', ['sin'])
     P(o, 'frequency', freq)
     P(o, 'amp', expr="min(1.0, op('cells_exec').module.STAT['cover'] * 2.0) * %sVolume.eval() * 0.3" % C)
