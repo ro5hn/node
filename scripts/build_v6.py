@@ -1038,7 +1038,7 @@ def onFrameStart(frame):
     wall = _p('Role') == 'wall'
     asp = 4.0 if wall else 1.0
     speed = 0.0 if _p('Pause') else _p('Speed')
-    CLK[0] += speed / 60.0
+    CLK[0] += speed * absTime.stepSeconds
     l = op('level1')
     level = 0.0 if wall or not l.numChans else float(min(1.0, max(0.0, l[0].eval())))
     pal = [op('palette')[i].eval() for i in range(5)]
