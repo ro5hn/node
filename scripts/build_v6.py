@@ -931,23 +931,24 @@ def _spot(asp):
     r = np.array(RECENT)
     return c[int(np.argmax(np.min(np.linalg.norm(c[:, None, :] - r[None], axis=2), axis=1)))]
 
-def _tone_hues(pal, tone, indices):
+def _tone_hues(pal, tone, indices, candidates):
     lum = []
     for h in pal:
         r, g, b = colorsys.hsv_to_rgb(float(h) % 1.0, 0.9, 1.0)
         lum.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
-    order = sorted(range(len(pal)), key=lambda i: lum[i])
+    candidates = list(dict.fromkeys(int(i) for i in candidates))
+    order = sorted(candidates, key=lambda i: lum[i])
     shift = (1 if rng.random() < 0.5 else -1) * int(rng.random() < 0.5)
     center = int(round(min(1.0, max(0.0, float(tone))) * (len(order) - 1)))
     primary = order[min(len(order) - 1, max(0, center + shift))]
     rest = []
     for idx in list(indices)[1:] + list(indices):
         idx = int(idx)
-        if idx != primary and idx not in rest:
+        if idx in candidates and idx != primary and idx not in rest:
             rest.append(idx)
         if len(rest) == 2:
             break
-    for idx in order:
+    for idx in candidates:
         if idx != primary and idx not in rest:
             rest.append(idx)
         if len(rest) == 2:
@@ -956,10 +957,12 @@ def _tone_hues(pal, tone, indices):
 
 def _new_hues(pal, tone, wall, asp, x):
     if wall:
-        indices = rng.permutation([0, 1, 4] if x < asp * 0.5 else [2, 3, 4])
+        candidates = [0, 1, 4] if x < asp * 0.5 else [2, 3, 4]
+        indices = rng.permutation(candidates)
     else:
+        candidates = list(range(5))
         indices = rng.choice(5, 3, replace=False, p=W_POOL)
-    return _tone_hues(pal, tone, indices)
+    return _tone_hues(pal, tone, indices, candidates)
 
 def drop(x, y, hues, size=1.0, force=1.0):
     if len(DROPS) >= NSLOT:
@@ -979,7 +982,7 @@ def burst(h, x, y):
     pal = [op('palette')[i].eval() for i in range(5)]
     far = sorted(pal, key=lambda v: -abs((v - h + 0.5) % 1.0 - 0.5))
     x, y = min(0.92, max(0.08, x)), min(0.92, max(0.08, y))
-    primary = _tone_hues(pal, AUD['tone'], [0, 1, 2])[0]
+    primary = _tone_hues(pal, AUD['tone'], [0, 1, 2], list(range(5)))[0]
     drop(x, y, [primary, far[0], (h + 0.04) % 1.0], 0.8 + k / 16.0 * 0.6, 1.6)
     for _ in range(3):                       # a few smaller cells bloom outward around it
         a = rng.random() * 6.2832
