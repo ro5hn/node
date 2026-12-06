@@ -276,6 +276,7 @@ def main():
                 break
             if k == ord('r'):
                 scope.reset()
+                scope.last_hand = t          # also restarts the idle timer, so autopilot doesn't undo it
             if k == ord('m'):
                 mirror = not mirror
     cap.release()
